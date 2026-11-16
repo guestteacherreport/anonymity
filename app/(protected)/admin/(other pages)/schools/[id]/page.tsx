@@ -1305,7 +1305,6 @@ interface SchoolData {
   state: string;
   avg_rating: number;
   calculated_risk: string;
-  teacher_count: number;
   total_reports: number;
   school_year: string;
 }

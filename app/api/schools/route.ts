@@ -27,7 +27,10 @@ export async function GET(req: NextRequest) {
     // =========================
     let query = supabase
       .from("schools") // IMPORTANT CHANGE
-      .select("*", { count: "exact" })
+      // teachers(count) counts each school's teachers live (active and
+      // inactive), so the list never relies on the stored, unmaintained
+      // schools.teacher_count column.
+      .select("*, teachers(count)", { count: "exact" })
       .order("school_name",{ ascending: true });
 
     // =========================
@@ -78,7 +81,7 @@ export async function GET(req: NextRequest) {
       .order("id", { ascending: false }) // stability
       .range(offset, offset + limit - 1);
 
-    const { data: schools, error, count } = await query;
+    const { data: rawSchools, error, count } = await query;
 
     if (error) {
       console.error("Supabase Error:", error);
@@ -91,6 +94,15 @@ export async function GET(req: NextRequest) {
         { status: 500 }
       );
     }
+
+    // Replace the stored teacher_count with the live count, matching the
+    // school detail page's Teachers tab (all teachers with this school_id).
+    const schools = (rawSchools || []).map(
+      ({ teachers, ...school }: { teachers?: { count: number }[] | null; [key: string]: unknown }) => ({
+        ...school,
+        teacher_count: teachers?.[0]?.count ?? 0,
+      })
+    );
 
     // =========================
     // STATES LIST (still from base table)

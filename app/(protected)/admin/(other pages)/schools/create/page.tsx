@@ -53,7 +53,7 @@ export default function SchoolCreateForm() {
         if (
             !form.association
         ) {
-            newErrors.association = "School disctrict/association is required";
+            newErrors.association = "School district/association is required";
         }
         if (
             !form.schoolYear
@@ -223,7 +223,7 @@ export default function SchoolCreateForm() {
 
                             {/* School District / Association */}
                             <div className="flex flex-col gap-2 sm:gap-2.5" id="association">
-                                <label className="font-outfit font-medium text-sm sm:text-base text-[#121212] leading-6">School Disctrict/Association</label>
+                                <label className="font-outfit font-medium text-sm sm:text-base text-[#121212] leading-6">School District/Association</label>
                                 <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
                                     {ASSOCIATIONS.map((assoc) => (
                                         <button
@@ -255,7 +255,7 @@ export default function SchoolCreateForm() {
                                     <input
                                     id="districtName"
                                         type="text"
-                                        placeholder="Enter School Disctrict Name"
+                                        placeholder="Enter School District Name"
                                         value={form.districtName}
                                         onChange={(e) => {
                                             setForm({ ...form, districtName: e.target.value })
