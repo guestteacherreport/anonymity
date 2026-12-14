@@ -1,10 +1,12 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import { useParams } from "next/navigation";
+import { Suspense, useState, useEffect, useRef } from "react";
+import { useParams, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import toast from "react-hot-toast";
 import { ChevronLeftIcon, ChevronRightIcon, DeleteWarningIcon } from "@/lib/icons";
+import Pagination, { PaginationControls } from "@/app/components/Pagination";
+import { appendReturnParam, clampPage, DEFAULT_PAGE_SIZE, rosterHrefFromReturnParam } from "@/lib/pagination";
 import { BULK_TEACHER_LIMIT, parseTeacherNames, teacherNameKey } from "@/lib/teacherBulk";
 
 // ─── Icon Components ──────────────────────────────────────────────────────────
@@ -807,17 +809,50 @@ function DeleteConfirmationModal({
 
 // ─── Teachers Tab Component ───────────────────────────────────────────────────
 
-function TeachersTab({ schoolId }: { schoolId: string }) {
+// The Teachers list's page, page size, search and filters live in the parent
+// page so they survive switching to the Reports tab and back.
+interface TeacherListState {
+  page: number;
+  pageSize: number;
+  search: string;
+  risk: "All" | TeacherRisk;
+  status: "All" | string;
+}
+
+const INITIAL_TEACHER_LIST_STATE: TeacherListState = {
+  page: 1,
+  pageSize: DEFAULT_PAGE_SIZE,
+  search: "",
+  risk: "All",
+  status: "All",
+};
+
+const TEACHER_SEARCH_DEBOUNCE_MS = 400;
+
+function TeachersTab({
+  schoolId,
+  listState,
+  onListStateChange,
+}: {
+  schoolId: string;
+  listState: TeacherListState;
+  onListStateChange: (patch: Partial<TeacherListState>) => void;
+}) {
   const [teachers, setTeachers] = useState<Teacher[]>([]);
-  const [riskFilter, setRiskFilter] = useState<"All" | TeacherRisk>("All");
-  const [statusFilter, setStatusFilter] = useState<"All" | string>("All");
-  const [currentPage, setCurrentPage] = useState(1);
+  const {
+    page: currentPage,
+    pageSize: teachersPerPage,
+    search: appliedSearch,
+    risk: riskFilter,
+    status: statusFilter,
+  } = listState;
+  const [searchInput, setSearchInput] = useState(appliedSearch);
+  const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [editSidebarOpen, setEditSidebarOpen] = useState(false);
   const [selectedTeacher, setSelectedTeacher] = useState<Teacher | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [totalPages, setTotalPages] = useState(1);
   const [totalTeachers, setTotalTeachers] = useState(0);
   const [refreshTrigger, setRefreshTrigger] = useState(0);
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
@@ -825,9 +860,11 @@ function TeachersTab({ schoolId }: { schoolId: string }) {
   const [deletingTeacherId, setDeletingTeacherId] = useState<number | null>(null);
   const [isFirstLoadT, setIsFirstLoadT] = useState<boolean>(true);
 
-  const TEACHERS_PER_PAGE = 5;
-
   useEffect(() => {
+    // Aborting ignores a slower, older response so it can't overwrite newer
+    // search results.
+    const controller = new AbortController();
+
     const fetchTeachers = async () => {
       try {
         if(isFirstLoadT){
@@ -836,12 +873,13 @@ function TeachersTab({ schoolId }: { schoolId: string }) {
         const params = new URLSearchParams({
           school_id: schoolId,
           page: currentPage.toString(),
-          limit: TEACHERS_PER_PAGE.toString(),
+          limit: teachersPerPage.toString(),
+          search: appliedSearch,
           risk: riskFilter === "All" ? "" : riskFilter,
           status: statusFilter === "All" ? "" : statusFilter,
         });
 
-        const response = await fetch(`/api/teachers?${params}`);
+        const response = await fetch(`/api/teachers?${params}`, { signal: controller.signal });
 
         if (!response.ok) {
           throw new Error("Failed to fetch teachers");
@@ -852,32 +890,67 @@ function TeachersTab({ schoolId }: { schoolId: string }) {
         if (!data.success) {
           throw new Error(data.message || "Failed to fetch teachers");
         }
+
+        // The requested page no longer exists (a deleted last row, a changed
+        // search): go to the last valid page instead of showing an empty one.
+        if (data.pagination.total > 0 && currentPage > data.pagination.totalPages) {
+          onListStateChange({ page: clampPage(currentPage, data.pagination.totalPages) });
+          return;
+        }
+
         setTeachers(data.teachers);
-        setTotalPages(data.pagination.totalPages);
         setTotalTeachers(data.pagination.total);
 
         setError(null);
       } catch (err) {
+        if ((err as Error)?.name === "AbortError") return;
         console.error("Error fetching teachers:", err);
         setError(err instanceof Error ? err.message : "An error occurred");
       } finally {
-        setLoading(false);
-        setIsFirstLoadT(false);
+        if (!controller.signal.aborted) {
+          setLoading(false);
+          setIsFirstLoadT(false);
+        }
       }
     };
 
     if (schoolId) {
       fetchTeachers();
     }
-  }, [schoolId, currentPage, riskFilter, statusFilter, refreshTrigger]);
+    return () => controller.abort();
+    // onListStateChange is a stable setter wrapper owned by the parent.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [schoolId, currentPage, teachersPerPage, appliedSearch, riskFilter, statusFilter, refreshTrigger]);
 
-  const handleFilterChange = <T,>(setter: (v: T) => void) => (val: T) => {
-    setter(val);
-    setCurrentPage(1);
+  // Changing a filter or the page size resets to page 1 (same rule on all
+  // three lists), since the old page number may not exist any more.
+  const handleFilterChange = (patch: Partial<TeacherListState>) =>
+    onListStateChange({ ...patch, page: 1 });
+
+  const applySearch = (value: string) => {
+    if (searchTimer.current) clearTimeout(searchTimer.current);
+    const next = value.trim();
+    if (next !== appliedSearch) handleFilterChange({ search: next });
   };
 
-  const startItem = totalTeachers === 0 ? 0 : (currentPage - 1) * TEACHERS_PER_PAGE + 1;
-  const endItem = Math.min(currentPage * TEACHERS_PER_PAGE, totalTeachers);
+  const handleSearchInput = (value: string) => {
+    setSearchInput(value);
+    if (searchTimer.current) clearTimeout(searchTimer.current);
+    // Debounced: one request after typing pauses, not one per keystroke.
+    searchTimer.current = setTimeout(() => applySearch(value), TEACHER_SEARCH_DEBOUNCE_MS);
+  };
+
+  const clearSearch = () => {
+    setSearchInput("");
+    applySearch("");
+  };
+
+  useEffect(() => () => {
+    if (searchTimer.current) clearTimeout(searchTimer.current);
+  }, []);
+
+  const startItem = totalTeachers === 0 ? 0 : (currentPage - 1) * teachersPerPage + 1;
+  const endItem = Math.min(currentPage * teachersPerPage, totalTeachers);
 
   const handleTeacherAdded = (addedCount: number) => {
     if (addedCount === 1) {
@@ -931,7 +1004,7 @@ function TeachersTab({ schoolId }: { schoolId: string }) {
       toast.success("Teacher deleted successfully");
 
       if (endItem == startItem && currentPage != 1) {
-        setCurrentPage((prev) => prev - 1);
+        onListStateChange({ page: currentPage - 1 });
       }
       setRefreshTrigger((prev) => prev + 1);
       setDeleteModalOpen(false);
@@ -1010,6 +1083,34 @@ function TeachersTab({ schoolId }: { schoolId: string }) {
         </div>
       ) : (
         <>
+          {/* Teacher search (always scoped to this school by the API's school_id filter) */}
+          <div className="px-4 pt-3">
+            <div className="w-full max-w-[540px] flex items-center gap-2 h-10 sm:h-11 px-3 sm:px-4 rounded-[14px] border border-[#EBEBF0] bg-[#FBFBFC] focus-within:ring-2 focus-within:ring-[#0171F9]">
+              <input
+                type="text"
+                value={searchInput}
+                onChange={(e) => handleSearchInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") applySearch(searchInput);
+                }}
+                placeholder="Search teachers by name"
+                aria-label="Search teachers by name"
+                maxLength={100}
+                className="flex-1 min-w-0 bg-transparent outline-none font-inter font-medium text-sm sm:text-[15px] text-[#323152] placeholder:text-[#323152] placeholder:opacity-50"
+              />
+              {searchInput && (
+                <button
+                  type="button"
+                  onClick={clearSearch}
+                  aria-label="Clear teacher search"
+                  className="flex-shrink-0 w-6 h-6 flex items-center justify-center rounded-full text-[#6F6C70] hover:bg-gray-200 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0171F9]"
+                >
+                  ×
+                </button>
+              )}
+            </div>
+          </div>
+
           {/* Filters */}
           <div className="flex flex-row sm:items-center gap-2 sm:gap-3 px-4 py-3 flex-wrap">
             {/* Risk filter */}
@@ -1017,7 +1118,8 @@ function TeachersTab({ schoolId }: { schoolId: string }) {
 
               <select
                 value={riskFilter}
-                onChange={(e) => handleFilterChange(setRiskFilter)(e.target.value as "All" | TeacherRisk)}
+                aria-label="Filter teachers by risk"
+                onChange={(e) => handleFilterChange({ risk: e.target.value as "All" | TeacherRisk })}
                 className="appearance-none flex items-center gap-2.5 pl-9 pr-8 py-[11px] rounded-[10px] border border-[rgba(178,178,178,0.20)] bg-[#FAFCFF] font-inter text-sm text-[#121212] opacity-80 cursor-pointer outline-none"
               >
                 <option value="All">Risk: All</option>
@@ -1037,7 +1139,8 @@ function TeachersTab({ schoolId }: { schoolId: string }) {
             <div className="relative">
               <select
                 value={statusFilter}
-                onChange={(e) => handleFilterChange(setStatusFilter)(e.target.value as "All" | string)}
+                aria-label="Filter teachers by status"
+                onChange={(e) => handleFilterChange({ status: e.target.value })}
                 className="appearance-none flex items-center gap-2.5 pl-9 pr-8 py-[11px] rounded-[10px] border border-[rgba(178,178,178,0.20)] bg-[#FAFCFF] font-inter text-sm text-[#121212] opacity-80 cursor-pointer outline-none"
               >
                 <option value="All">Status: All</option>
@@ -1050,6 +1153,15 @@ function TeachersTab({ schoolId }: { schoolId: string }) {
               <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2">
                 <ChevronDownSmallIcon />
               </span>
+            </div>
+            <div className="w-full sm:w-auto sm:ml-auto">
+              <PaginationControls
+              page={currentPage}
+              pageSize={teachersPerPage}
+              total={totalTeachers}
+              onPageChange={(page) => onListStateChange({ page })}
+              onPageSizeChange={(size) => onListStateChange({ pageSize: size, page: 1 })}
+              />
             </div>
           </div>
 
@@ -1070,7 +1182,9 @@ function TeachersTab({ schoolId }: { schoolId: string }) {
                 {teachers.length === 0 ? (
                   <tr>
                     <td colSpan={6} className="px-4 sm:px-5 py-8 sm:py-10 text-center font-inter text-[12px] sm:text-sm text-[#6F6C70]">
-                      No teachers found.
+                      {appliedSearch
+                        ? `No teachers at this school match "${appliedSearch}".`
+                        : "No teachers found."}
                     </td>
                   </tr>
                 ) : (
@@ -1139,58 +1253,13 @@ function TeachersTab({ schoolId }: { schoolId: string }) {
           </div>
 
           {/* Pagination */}
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 sm:gap-0 px-4 sm:px-8 py-4 sm:py-5">
-            <span className="font-inter font-normal text-xs sm:text-sm text-[#191C1E] opacity-80">
-              {totalTeachers === 0
-                ? "Show 0 results"
-                : `Show ${startItem}-${endItem} of ${totalTeachers}`}
-            </span>
-            <div className="flex items-center gap-1 sm:gap-2">
-              <button
-                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                disabled={currentPage === 1}
-                className="w-[34px] h-[34px] sm:w-[38px] sm:h-[38px] flex items-center justify-center rounded-lg border border-[#E5E7EB] bg-white disabled:opacity-40 hover:bg-gray-50 transition-colors cursor-pointer"
-              >
-                <ChevronLeftIcon />
-              </button>
-              {Array.from(
-                {
-                  length: Math.min(4, totalPages),
-                },
-                (_, i) => {
-                  let startPage: number;
-                  if (totalPages <= 4) {
-                    startPage = 1;
-                  } else if (currentPage <= 2) {
-                    startPage = 1;
-                  } else if (currentPage > totalPages - 2) {
-                    startPage = totalPages - 3;
-                  } else {
-                    startPage = currentPage - 1;
-                  }
-                  return startPage + i;
-                }
-              ).map((page) => (
-                <button
-                  key={page}
-                  onClick={() => setCurrentPage(page)}
-                  className={`w-[34px] h-[34px] sm:w-[38px] sm:h-[38px] flex items-center justify-center rounded-lg font-inter text-xs sm:text-[15px] transition-colors cursor-pointer ${currentPage === page
-                      ? "bg-[#0171F9] text-white font-semibold"
-                      : "border border-[#E5E7EB] bg-white text-[#323152] font-medium hover:bg-gray-50"
-                    }`}
-                >
-                  {page}
-                </button>
-              ))}
-              <button
-                onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                disabled={currentPage === totalPages}
-                className="w-[34px] h-[34px] sm:w-[38px] sm:h-[38px] flex items-center justify-center rounded-lg border border-[#E5E7EB] bg-white disabled:opacity-40 hover:bg-gray-50 transition-colors cursor-pointer"
-              >
-                <ChevronRightIcon />
-              </button>
-            </div>
-          </div>
+          <Pagination
+            label="Teachers pagination"
+            page={currentPage}
+            pageSize={teachersPerPage}
+            total={totalTeachers}
+            onPageChange={(page) => onListStateChange({ page })}
+          />
         </>
       )}
     </div>
@@ -1309,9 +1378,17 @@ interface SchoolData {
   school_year: string;
 }
 
-export default function SchoolDetailPage() {
+function SchoolDetailPageContent() {
   const params = useParams();
   const schoolId = params.id as string;
+  // The roster passes its query string in ?from=; the back link is rebuilt
+  // from validated values only. Opening this page directly (no ?from=) goes
+  // back to the default roster.
+  const searchParams = useSearchParams();
+  const rosterHref = rosterHrefFromReturnParam(searchParams.get("from"));
+  const [teacherList, setTeacherList] = useState<TeacherListState>(INITIAL_TEACHER_LIST_STATE);
+  const updateTeacherList = (patch: Partial<TeacherListState>) =>
+    setTeacherList((prev) => ({ ...prev, ...patch }));
 
   const [activeTab, setActiveTab] = useState<"Reports" | "Teachers">("Reports");
   const [schoolData, setSchoolData] = useState<SchoolData | null>(null);
@@ -1454,13 +1531,13 @@ export default function SchoolDetailPage() {
     <main className="flex-1 overflow-y-auto p-6 lg:p-8 bg-[#F3F4F7]">
       {/* Page top bar */}
       <div className="flex flex-row items-start sm:items-center justify-between gap-4 mb-4 sm:mb-6">
-        <Link href="/admin/schools"  className="flex items-center gap-2 sm:gap-3">
+        <Link href={rosterHref} className="flex items-center gap-2 sm:gap-3">
           <div className="flex items-center justify-center hover:opacity-70 transition-opacity cursor-pointer">
             <BackArrowIcon />
           </div>
           <h1 className="font-outfit font-semibold text-xl sm:text-2xl lg:text-[28px] text-[#121212] leading-5">School</h1>
         </Link>
-        <Link href={`/admin/schools/edit/${schoolData?.id}`} className="flex items-center gap-1.5 px-3 sm:px-[17px] py-2 sm:py-3 rounded-lg border border-[#EFF0F2] bg-white hover:bg-gray-50 transition-colors cursor-pointer whitespace-nowrap text-sm sm:text-base">
+        <Link href={appendReturnParam(`/admin/schools/edit/${schoolData?.id}`, searchParams.get("from"))} className="flex items-center gap-1.5 px-3 sm:px-[17px] py-2 sm:py-3 rounded-lg border border-[#EFF0F2] bg-white hover:bg-gray-50 transition-colors cursor-pointer whitespace-nowrap text-sm sm:text-base">
           <EditIcon />
           <span className="font-inter font-semibold text-[#333]">Edit</span>
         </Link>
@@ -1725,7 +1802,18 @@ export default function SchoolDetailPage() {
       )}
 
       {/* Teachers Tab */}
-      {activeTab === "Teachers" && <TeachersTab schoolId={schoolId} />}
+      {activeTab === "Teachers" && (
+        <TeachersTab schoolId={schoolId} listState={teacherList} onListStateChange={updateTeacherList} />
+      )}
     </main>
+  );
+}
+
+// useSearchParams needs a Suspense boundary.
+export default function SchoolDetailPage() {
+  return (
+    <Suspense fallback={null}>
+      <SchoolDetailPageContent />
+    </Suspense>
   );
 }

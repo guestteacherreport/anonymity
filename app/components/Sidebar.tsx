@@ -2,6 +2,7 @@ import { signOut } from "next-auth/react";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { isAdminNavActive } from "@/lib/adminNav";
 
 const DashboardIcon = ({ active }: { active: boolean }) => (
   <svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -61,6 +62,11 @@ export default function Sidebar() {
       icon: SchoolsIcon,
     },
     {
+      name: "Teachers",
+      href: "/admin/teachers",
+      icon: UsersIcon,
+    },
+    {
       name: "Users & Roles",
       href: "/admin/users",
       icon: UsersIcon,
@@ -92,7 +98,7 @@ export default function Sidebar() {
     {/* Nav links */}
     <nav className="flex flex-col gap-1.5 p-3 sm:p-4 flex-1 overflow-y-auto">
       {menuItems.map((item) => {
-        const isActive = pathname.includes(item.href);
+        const isActive = isAdminNavActive(pathname, item.href);
         const Icon = item.icon;
 
         return (

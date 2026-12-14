@@ -2,10 +2,12 @@
 
 import ViewReport from "@/app/components/ViewReport";
 import { formatDate, getSentiment } from "@/lib/function";
-import { ChevronLeftIcon, ChevronRightIcon, RatingBar, ScoreCircle, StarRating } from "@/lib/icons";
+import Pagination, { PaginationControls } from "@/app/components/Pagination";
+import { clampPage, DEFAULT_PAGE_SIZE } from "@/lib/pagination";
+import { RatingBar, ScoreCircle, StarRating } from "@/lib/icons";
 import { Report, Sentiment } from "@/lib/types";
 import { FEEDBACK_ONLY_LABEL, FEEDBACK_ONLY_STATUS_LABEL } from "@/lib/feedbackOnly";
-import { useState, useEffect, Suspense } from "react";
+import { useState, useEffect, useRef, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import toast from "react-hot-toast";
 
@@ -59,7 +61,11 @@ function ReportsPageContent() {
   const [paginated, setPaginated] = useState<Report[]>([]);
   const [initialLoading, setInitialLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // `search` is what the box shows; `appliedSearch` is what the list queries
+  // (updated after typing pauses).
   const [search, setSearch] = useState("");
+  const [appliedSearch, setAppliedSearch] = useState("");
+  const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [sentimentFilter, setSentimentFilter] = useState<"All" | Sentiment>("All");
   const [statusFilter, setStatusFilter] = useState<"All" | any>("All");
   // The feedback-only admin email links here with ?type=feedback.
@@ -69,10 +75,9 @@ function ReportsPageContent() {
   );
   const [currentPage, setCurrentPage] = useState(1);
   const [selectedReport, setSelectedReport] = useState<Report | null>(null);
-  const [totalPages, setTotalPages] = useState(1);
   const [total, setTotal] = useState(0);
   const [loadingAction, setLoadingAction] = useState<string | null>(null);
-  const itemsPerPage = 10;
+  const [itemsPerPage, setItemsPerPage] = useState(DEFAULT_PAGE_SIZE);
 
   const ReportDetails = () => {
     const ratingItems = [
@@ -168,43 +173,69 @@ function ReportsPageContent() {
   };
 
   useEffect(() => {
+    // Aborting ignores a slower, older response so it can't overwrite newer
+    // results (fast typing, quick page clicks).
+    const controller = new AbortController();
+
     const fetchReports = async () => {
       try {
         const params = new URLSearchParams({
           page: currentPage.toString(),
           limit: itemsPerPage.toString(),
-          search: search.trim(),
+          search: appliedSearch,
           sentiment: sentimentFilter,
           status: statusFilter,
           type: typeFilter,
         });
 
-        const response = await fetch(`/api/reports?${params}`);
+        const response = await fetch(`/api/reports?${params}`, { signal: controller.signal });
 
         if (!response.ok) {
           throw new Error(`Failed to fetch reports: ${response.statusText}`);
         }
 
         const data = await response.json();
+
+        // The requested page no longer exists (filters changed, rows removed):
+        // go to the last valid page instead of showing an empty one.
+        if ((data.total || 0) > 0 && currentPage > (data.totalPages || 1)) {
+          setCurrentPage(clampPage(currentPage, data.totalPages || 1));
+          return;
+        }
+
         setPaginated(data.data || []);
-        setTotalPages(data.totalPages || 1);
         setTotal(data.total || 0);
         setError(null);
       } catch (err) {
+        if ((err as Error)?.name === "AbortError") return;
         console.error("Error fetching reports:", err);
-        if (initialLoading) {
-          setError(err instanceof Error ? err.message : "Failed to fetch reports");
-          setPaginated([]);
-          setTotalPages(1);
-          setTotal(0);
-        }
-      } finally {
-        if (initialLoading) setInitialLoading(false);
+        setError(err instanceof Error ? err.message : "Failed to fetch reports");
       }
+      if (!controller.signal.aborted) setInitialLoading(false);
     };
 
     fetchReports();
-  }, [currentPage, search, sentimentFilter, statusFilter, typeFilter, initialLoading]);
+    return () => controller.abort();
+  }, [currentPage, itemsPerPage, appliedSearch, sentimentFilter, statusFilter, typeFilter]);
+
+  const applySearch = (value: string) => {
+    if (searchTimer.current) clearTimeout(searchTimer.current);
+    const next = value.trim();
+    if (next === appliedSearch) return;
+    setAppliedSearch(next);
+    setCurrentPage(1);
+  };
+
+  const handleSearchChange = (value: string) => {
+    setSearch(value);
+    if (searchTimer.current) clearTimeout(searchTimer.current);
+    // Debounced: one request after typing pauses, not one per keystroke.
+    searchTimer.current = setTimeout(() => applySearch(value), 400);
+  };
+
+  useEffect(() => () => {
+    if (searchTimer.current) clearTimeout(searchTimer.current);
+  }, []);
 
   const handleSentimentChange = (val: "All" | Sentiment) => { setSentimentFilter(val); setCurrentPage(1); };
   const handleStatusChange = (val: "All" | any) => { setStatusFilter(val); setCurrentPage(1); };
@@ -246,7 +277,8 @@ function ReportsPageContent() {
               <span className="opacity-70 flex-shrink-0"><SearchIcon /></span>
               <input
                 type="text" placeholder="Search by School, Teacher, Submitted by name" value={search}
-                onChange={(e) => { setSearch(e.target.value); setCurrentPage(1); }}
+                onChange={(e) => handleSearchChange(e.target.value)}
+                aria-label="Search reports"
                 className="flex-1 bg-transparent outline-none font-inter font-medium text-sm sm:text-[15px] text-[#323152] placeholder:text-[#323152] placeholder:opacity-50 leading-[150%]"
               />
             </div>
@@ -296,6 +328,15 @@ function ReportsPageContent() {
               </select>
               <span className="pointer-events-none absolute left-2.5 sm:left-3 top-1/2 -translate-y-1/2"><FilterIcon /></span>
               <span className="pointer-events-none absolute right-2.5 sm:right-3 top-1/2 -translate-y-1/2"><ChevronDownIcon /></span>
+            </div>
+            <div className="w-full sm:w-auto sm:ml-auto">
+              <PaginationControls
+              page={currentPage}
+              pageSize={itemsPerPage}
+              total={total}
+              onPageChange={setCurrentPage}
+              onPageSizeChange={(size) => { setItemsPerPage(size); setCurrentPage(1); }}
+              />
             </div>
           </div>
         </div>
@@ -412,47 +453,13 @@ function ReportsPageContent() {
         </div>
 
         {/* Pagination */}
-        <div className="flex items-center justify-between px-4 sm:px-5 py-4 border-t border-[#E5E7EB]">
-          <span className="font-inter font-normal text-xs sm:text-sm text-[#191C1E] opacity-80 order-2 sm:order-1">
-            Showing {total === 0 ? "0" : `${(currentPage - 1) * itemsPerPage + 1}  to ${Math.min(currentPage * itemsPerPage, total)}`} of {total.toLocaleString()} reports
-          </span>
-          <div className="flex items-center gap-1 sm:gap-2 order-1 sm:order-2">
-            <button
-              onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-              disabled={currentPage === 1}
-              className={`${currentPage == 1 ? "" : "cursor-pointer"} w-8 sm:w-[38px] h-8 sm:h-[38px] flex items-center justify-center rounded-lg border border-[#E5E7EB] bg-white disabled:opacity-40 hover:bg-gray-50 transition-colors`}
-            >
-              <ChevronLeftIcon />
-            </button>
-            {(() => {
-              const pageWindow = 4;
-              const startPage = Math.max(1, currentPage - Math.floor(pageWindow / 2));
-              const endPage = Math.min(totalPages, startPage + pageWindow - 1);
-              const adjustedStart = Math.max(1, endPage - pageWindow + 1);
-
-              return Array.from(
-                { length: Math.min(pageWindow, totalPages) },
-                (_, i) => adjustedStart + i
-              ).map((page) => (
-                <button
-                  key={page}
-                  onClick={() => setCurrentPage(page)}
-                  className={`cursor-pointer w-8 sm:w-[38px] h-8 sm:h-[38px] flex items-center justify-center rounded-lg font-inter text-[13px] sm:text-[15px] transition-colors ${currentPage === page ? "bg-[#0171F9] text-white font-semibold" : "border border-[#E5E7EB] bg-white text-[#323152] font-medium hover:bg-gray-50"
-                    }`}
-                >
-                  {page}
-                </button>
-              ));
-            })()}
-            <button
-              onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-              disabled={currentPage === totalPages}
-              className={`${currentPage === totalPages ? "" : "cursor-pointer" } w-8 sm:w-[38px] h-8 sm:h-[38px] flex items-center justify-center rounded-lg border border-[#E5E7EB] bg-white disabled:opacity-40 hover:bg-gray-50 transition-colors`}
-            >
-              <ChevronRightIcon />
-            </button>
-          </div>
-        </div>
+        <Pagination
+          label="Reports pagination"
+          page={currentPage}
+          pageSize={itemsPerPage}
+          total={total}
+          onPageChange={setCurrentPage}
+        />
       </div>
 
       {/* Dark backdrop overlay */}

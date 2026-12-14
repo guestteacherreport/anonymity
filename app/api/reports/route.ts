@@ -1,6 +1,12 @@
 import { supabase } from "@/lib/supabase";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
+import {
+  RANGE_NOT_SATISFIABLE,
+  parseLimitParam,
+  parsePageParam,
+  sanitizeOrSearch,
+} from "@/lib/pagination";
 
 export async function GET(request: Request) {
   try {
@@ -18,15 +24,9 @@ export async function GET(request: Request) {
 
     const { searchParams } = new URL(request.url);
 
-    const page = parseInt(
-      searchParams.get("page") || "1",
-      10
-    );
+    const page = parsePageParam(searchParams.get("page"));
 
-    const limit = parseInt(
-      searchParams.get("limit") || "10",
-      10
-    );
+    const limit = parseLimitParam(searchParams.get("limit"));
 
     const search =
       searchParams.get("search") || "";
@@ -44,68 +44,87 @@ export async function GET(request: Request) {
 
     const offset = (page - 1) * limit;
 
-    // Base query
-    let query = supabase
-      .from("reports")
-      .select("*", {
-        count: "exact",
-      })
-      .order("created_at", {
-        ascending: false,
-      })
-      .range(offset, offset + limit - 1);
+    // Shared by the page query and the out-of-range count query so the total
+    // always matches the active search and filters.
+    // The query builder's generic types are too deep to infer through a helper.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const applyFilters = (q: any) => {
+      // Search filter (comma/parentheses stripped: they delimit .or() conditions)
+      const safeSearch = sanitizeOrSearch(search);
+      if (safeSearch) {
+        q = q.or(
+          [
+            `school_name.ilike.%${safeSearch}%`,
+            `teacher_name.ilike.%${safeSearch}%`,
+            `your_name.ilike.%${safeSearch}%`,
+          ].join(",")
+        );
+      }
 
-    // Search filter
-    if (search.trim()) {
-      query = query.or(
-        [
-          `school_name.ilike.%${search}%`,
-          `teacher_name.ilike.%${search}%`,
-          `your_name.ilike.%${search}%`,
-        ].join(",")
-      );
-    }
+      // Sentiment filter
+      if (sentiment !== "All") {
+        q = q.eq("AI_sentiment", sentiment);
+      }
 
-    // Sentiment filter
-    if (sentiment !== "All") {
-      query = query.eq(
-        "AI_sentiment",
-        sentiment
-      );
-    }
+      // Status filter
+      if (status !== "All") {
+        let statusValue = 1;
 
-    // Status filter
-    if (status !== "All") {
-      let statusValue = 1;
+        if (status === "Approved")
+          statusValue = 2;
 
-      if (status === "Approved")
-        statusValue = 2;
+        if (status === "Rejected")
+          statusValue = 3;
 
-      if (status === "Rejected")
-        statusValue = 3;
+        // Pending/Approved/Rejected describe the approval workflow, which
+        // feedback-only submissions never enter.
+        q = q.eq("status", statusValue).eq("feedback_only", false);
+      }
 
-      // Pending/Approved/Rejected describe the approval workflow, which
-      // feedback-only submissions never enter.
-      query = query.eq(
-        "status",
-        statusValue
-      ).eq("feedback_only", false);
-    }
+      // Type filter
+      if (type === "feedback") {
+        q = q.eq("feedback_only", true);
+      } else if (type === "report") {
+        q = q.eq("feedback_only", false);
+      }
 
-    // Type filter
-    if (type === "feedback") {
-      query = query.eq("feedback_only", true);
-    } else if (type === "report") {
-      query = query.eq("feedback_only", false);
-    }
+      return q;
+    };
 
+    // id breaks ties between reports created at the same instant (bulk
+    // imports, cron publishing), so rows can't shift between pages.
     const {
       data,
       error,
       count,
-    } = await query;
+    } = await applyFilters(
+      supabase
+        .from("reports")
+        .select("*", { count: "exact" })
+    )
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
+      .range(offset, offset + limit - 1);
 
     if (error) {
+      // A page past the last row isn't a failure: return no rows plus the
+      // real total so the client can move to the last valid page.
+      if (error.code === RANGE_NOT_SATISFIABLE) {
+        const { count: total, error: countError } = await applyFilters(
+          supabase.from("reports").select("id", { count: "exact", head: true })
+        );
+
+        if (!countError) {
+          return Response.json({
+            data: [],
+            total: total || 0,
+            page,
+            limit,
+            totalPages: Math.ceil((total || 0) / limit),
+          });
+        }
+      }
+
       console.error(
         "Supabase Fetch Error:",
         error
