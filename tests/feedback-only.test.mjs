@@ -194,7 +194,7 @@ for (const [file, expected] of PUBLIC_REPORT_QUERIES) {
 
 test("admin reports API filters by type", () => {
   const route = read("app/api/reports/route.ts");
-  assert.match(route, /if \(type === "feedback"\) \{\s*query = query\.eq\("feedback_only", true\);\s*\} else if \(type === "report"\) \{\s*query = query\.eq\("feedback_only", false\);/);
+  assert.match(route, /if \(type === "feedback"\) \{\s*q = q\.eq\("feedback_only", true\);\s*\} else if \(type === "report"\) \{\s*q = q\.eq\("feedback_only", false\);/);
   // still admin only
   assert.match(route, /session\?\.user\?\.role !== "admin"/);
 });
@@ -228,7 +228,7 @@ test("admin dashboard recent reports labels feedback only and hides Approve/Reje
 
 test("admin Status filter only matches normal reports", () => {
   const route = read("app/api/reports/route.ts");
-  assert.match(route, /query = query\.eq\(\s*"status",\s*statusValue\s*\)\.eq\("feedback_only", false\);/);
+  assert.match(route, /q = q\.eq\("status", statusValue\)\.eq\("feedback_only", false\);/);
 });
 
 // ── My Reports ──────────────────────────────────────────────────────────────

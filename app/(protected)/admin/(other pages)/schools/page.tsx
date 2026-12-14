@@ -1,9 +1,10 @@
 "use client";
 
-import { ChevronLeftIcon, ChevronRightIcon } from "@/lib/icons";
+import Pagination, { PaginationControls } from "@/app/components/Pagination";
+import { clampPage, parseRosterState, schoolHrefFromRoster, serializeRosterState, type RosterState } from "@/lib/pagination";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useState, useEffect } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 
 
 
@@ -66,8 +67,6 @@ const CANADIAN_PROVINCES = [
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
-type RiskLevel = "High" | "Medium" | "Low";
-
 
 
 const riskStyles: any = {
@@ -78,58 +77,114 @@ const riskStyles: any = {
 
 // ─── Main Page ────────────────────────────────────────────────────────────────
 
-export default function SchoolsPage() {
-  const [search, setSearch] = useState("");
-  const [locationFilter, setLocationFilter] = useState("All");
-  const [riskFilter, setRiskFilter] = useState<"All" | RiskLevel>("All");
-  const [currentPage, setCurrentPage] = useState(1);
-  const [paginated, setPaginated] = useState<Report[]>([]);
-  const [initialLoading, setInitialLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [totalPages, setTotalPages] = useState(1);
-  const [total, setTotal] = useState(0);
+const SEARCH_DEBOUNCE_MS = 400;
+
+// The URL is the source of truth for the roster's page, page size, search and
+// filters (the roster has a fixed sort, so there is none to store). That is
+// what lets Back, refresh and the school page's "back" link restore it.
+function SchoolsPageContent() {
   const router = useRouter();
-  const itemsPerPage = 10;
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const urlState = useMemo(() => parseRosterState(searchParams), [searchParams]);
+  const { page: currentPage, pageSize, q: search, state: locationFilter, risk: riskFilter } = urlState;
+
+  const [searchInput, setSearchInput] = useState(search);
+  const [paginated, setPaginated] = useState<any[]>([]);
+  const [initialLoading, setInitialLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [total, setTotal] = useState(0);
+
+  // Replace (not push) so paging/filtering doesn't bury the previous screen
+  // under dozens of history entries; the entry for this URL still updates, so
+  // Back from a school returns to the exact state.
+  const updateState = (patch: Partial<RosterState>) => {
+    const qs = serializeRosterState({ ...urlState, ...patch });
+    router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+  };
+
+  // Keep the typed text in step with the URL when it changes from outside
+  // (browser Back/Forward), without clobbering what the user is still typing.
+  const pushedSearch = useRef(search);
+  useEffect(() => {
+    if (search !== pushedSearch.current) {
+      pushedSearch.current = search;
+      setSearchInput(search);
+    }
+  }, [search]);
+
+  const applySearch = (value: string) => {
+    const next = value.trim();
+    if (next === search) return;
+    pushedSearch.current = next;
+    updateState({ q: next, page: 1 });
+  };
+
+  // Debounced: one request after typing pauses, not one per keystroke.
+  const applySearchRef = useRef(applySearch);
+  useEffect(() => {
+    applySearchRef.current = applySearch;
+  });
+  useEffect(() => {
+    const timer = setTimeout(() => applySearchRef.current(searchInput), SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [searchInput]);
 
   useEffect(() => {
-    const fetchReports = async () => {
+    // Aborting ignores a slower, older response so it can't overwrite newer
+    // results (fast typing, quick page clicks).
+    const controller = new AbortController();
+
+    const fetchSchools = async () => {
+      setRefreshing(true);
       try {
         const params = new URLSearchParams({
           page: currentPage.toString(),
-          limit: itemsPerPage.toString(),
-          search: search.trim(),
+          limit: pageSize.toString(),
+          search,
           risk: riskFilter,
-          state: locationFilter
+          state: locationFilter,
         });
 
-        const response = await fetch(`/api/schools?${params}`);
+        const response = await fetch(`/api/schools?${params}`, { signal: controller.signal });
 
         if (!response.ok) {
-          throw new Error(`Failed to fetch reports: ${response.statusText}`);
+          throw new Error(`Failed to fetch schools: ${response.statusText}`);
         }
 
         const data = await response.json();
-        setPaginated(data?.schools || []);
-        setTotalPages(data.totalPages || 1);
-        setTotal(data.total || 0);
-        setError(null);
-      } catch (err) {
-        console.error("Error fetching reports:", err);
-        if (initialLoading) {
-          setError(err instanceof Error ? err.message : "Failed to fetch reports");
-          setPaginated([]);
-          setTotalPages(1);
-          setTotal(0);
+        const totalCount: number = data.total || 0;
+        const pages: number = data.totalPages || 0;
+
+        // The requested page no longer exists (stale/edited URL, or rows were
+        // removed): move to the last valid page instead of showing nothing.
+        if (totalCount > 0 && currentPage > pages) {
+          const qs = serializeRosterState({ ...urlState, page: clampPage(currentPage, pages) });
+          router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+          return;
         }
-      } finally {
-        if (initialLoading) setInitialLoading(false);
+
+        setPaginated(data?.schools || []);
+        setTotal(totalCount);
+        setError(null);
+        setInitialLoading(false);
+        setRefreshing(false);
+      } catch (err) {
+        if ((err as Error)?.name === "AbortError") return;
+        console.error("Error fetching schools:", err);
+        setError(err instanceof Error ? err.message : "Failed to fetch schools");
+        setInitialLoading(false);
+        setRefreshing(false);
       }
     };
 
-    fetchReports();
-  }, [currentPage, search, initialLoading, locationFilter, riskFilter]);
+    fetchSchools();
+    return () => controller.abort();
+    // urlState/router/pathname are derived from the values listed here.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentPage, pageSize, search, locationFilter, riskFilter]);
 
- 
   if (initialLoading) {
     return (
       <main className="flex-1 overflow-y-auto p-6 lg:p-8 relative flex items-center justify-center">
@@ -141,11 +196,9 @@ export default function SchoolsPage() {
     );
   }
 
-  const handleFilterChange = (setter: (v: any) => void) => (val: any) => {
-    setter(val);
-    setCurrentPage(1);
-  };
-
+  // Changing a filter or the page size resets to page 1 (same rule on all
+  // three lists), since the old page number may not exist any more.
+  const handleFilterChange = (patch: Partial<RosterState>) => updateState({ ...patch, page: 1 });
 
   return (
     <main className="flex-1 overflow-y-auto p-6 lg:p-8">
@@ -184,8 +237,9 @@ export default function SchoolsPage() {
               <input
                 type="text"
                 placeholder="Search by School name and Location"
-                value={search}
-                onChange={(e) => { setSearch(e.target.value); setCurrentPage(1); }}
+                value={searchInput}
+                aria-label="Search schools"
+                onChange={(e) => setSearchInput(e.target.value)}
                 className="flex-1 bg-transparent outline-none font-inter font-medium text-sm sm:text-[15px] text-[#323152] placeholder:text-[#323152] placeholder:opacity-50 leading-[150%]"
               />
             </div>
@@ -197,9 +251,8 @@ export default function SchoolsPage() {
             <div className="relative flex-1 sm:flex-none">
               <select
                   value={locationFilter}
-                  onChange={(e) =>
-                    handleFilterChange(setLocationFilter)(e.target.value)
-                  }
+                  aria-label="Filter by state"
+                  onChange={(e) => handleFilterChange({ state: e.target.value })}
                   className="w-full appearance-none pl-9 sm:pl-10 pr-7 sm:pr-8 py-2.5 sm:py-[11px] rounded-[10px] border border-[rgba(178,178,178,0.20)] bg-[#FAFCFF] font-inter text-xs sm:text-sm text-[#121212] opacity-80 cursor-pointer outline-none"
                 >
                   <option value="All">State: All</option>
@@ -225,7 +278,8 @@ export default function SchoolsPage() {
             <div className="relative flex-1 sm:flex-none">
               <select
                 value={riskFilter}
-                onChange={(e) => handleFilterChange(setRiskFilter)(e.target.value as "All" | RiskLevel)}
+                aria-label="Filter by risk"
+                onChange={(e) => handleFilterChange({ risk: e.target.value as RosterState["risk"] })}
                 className="w-full appearance-none pl-9 sm:pl-10 pr-7 sm:pr-8 py-2.5 sm:py-[11px] rounded-[10px] border border-[rgba(178,178,178,0.20)] bg-[#FAFCFF] font-inter text-xs sm:text-sm text-[#121212] opacity-80 cursor-pointer outline-none"
               >
                 <option value="All">Risk: All</option>
@@ -251,11 +305,20 @@ export default function SchoolsPage() {
               <span className="pointer-events-none absolute left-2.5 sm:left-3 top-1/2 -translate-y-1/2"><FilterIcon /></span>
               <span className="pointer-events-none absolute right-2.5 sm:right-3 top-1/2 -translate-y-1/2"><ChevronDownIcon /></span>
             </div> */}
+            <div className="w-full sm:w-auto sm:ml-auto">
+              <PaginationControls
+              page={currentPage}
+              pageSize={pageSize}
+              total={total}
+              onPageChange={(page) => updateState({ page })}
+              onPageSizeChange={(size) => updateState({ pageSize: size, page: 1 })}
+              />
+            </div>
           </div>
         </div>
 
         {/* Table */}
-        <div className="overflow-x-auto">
+        <div className={`overflow-x-auto transition-opacity ${refreshing ? "opacity-60" : ""}`} aria-busy={refreshing}>
           <table className="w-full min-w-max border-collapse">
             <thead>
               <tr className="border-y border-[#E5E7EB] bg-white">
@@ -281,7 +344,7 @@ export default function SchoolsPage() {
                 paginated.map((school: any) => {
                   const risk = riskStyles[school.calculated_risk];
                   return (
-                    <tr key={school.id} onClick={()=>router.push(`/admin/schools/${school.id}`)} className="cursor-pointer border-b border-[#F2F4F7] hover:bg-[#F8FAFF] transition-colors">
+                    <tr key={school.id} onClick={() => router.push(schoolHrefFromRoster(school.id, urlState))} className="cursor-pointer border-b border-[#F2F4F7] hover:bg-[#F8FAFF] transition-colors">
                       <td className="px-2 sm:px-4 lg:px-5 py-2.5 sm:py-[17.5px] whitespace-nowrap">
                         <span className="font-inter font-normal text-[12px] sm:text-[14px] text-[#030711]">{school.school_name}</span>
                       </td>
@@ -319,7 +382,7 @@ export default function SchoolsPage() {
                         </span>
                       </td> */}
                       <td className="px-2 sm:px-4 lg:px-5 py-2.5 sm:py-[17.5px] whitespace-nowrap">
-                        <Link href={`/admin/schools/${school.id}`} className="flex items-center justify-center h-8 sm:h-9 px-2 sm:px-3.5 rounded-md border border-[#EFF0F2] bg-white font-inter font-normal text-[12px] sm:text-[14px] text-black opacity-80 tracking-[-0.2px] hover:opacity-100 transition-opacity">
+                        <Link href={schoolHrefFromRoster(school.id, urlState)} onClick={(e) => e.stopPropagation()} className="flex items-center justify-center h-8 sm:h-9 px-2 sm:px-3.5 rounded-md border border-[#EFF0F2] bg-white font-inter font-normal text-[12px] sm:text-[14px] text-black opacity-80 tracking-[-0.2px] hover:opacity-100 transition-opacity">
                           View Detail
                         </Link>
                       </td>
@@ -331,46 +394,30 @@ export default function SchoolsPage() {
           </table>
         </div>
 
+        {error && (
+          <p role="alert" className="px-4 sm:px-5 py-3 font-inter text-sm text-[#E53E3E] border-t border-[#E5E7EB]">
+            {error}
+          </p>
+        )}
+
         {/* Pagination */}
-        <div className="flex items-center justify-between px-4 sm:px-5 py-4 border-t border-[#E5E7EB]">
-          <span className="font-inter font-normal text-xs sm:text-sm text-[#191C1E] opacity-80 order-2 sm:order-1">
-            <div className="font-inter font-normal text-xs sm:text-sm text-[#6F6C70]">
-                Showing {(currentPage - 1) * 10 + 1} to {Math.min(currentPage * 10, total)} of {total} schools
-              </div>
-          </span>
-          <div className="flex items-center gap-1 sm:gap-2 order-1 sm:order-2">
-            <button
-              onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-              disabled={currentPage === 1}
-              className={`${currentPage === 1 ? "" : "cursor-pointer"} w-8 sm:w-[38px] h-8 sm:h-[38px] flex items-center justify-center rounded-lg border border-[#E5E7EB] bg-white disabled:opacity-40 hover:bg-gray-50 transition-colors`}
-            >
-              <ChevronLeftIcon />
-            </button>
-            {Array.from({ length: Math.min(4, totalPages) }, (_, i) => {
-              const pageNumber = Math.max(1, currentPage - 2) + i;
-              return pageNumber <= totalPages ? (
-                <button
-                  key={pageNumber}
-                  onClick={() => setCurrentPage(pageNumber)}
-                  className={`cursor-pointer w-8 sm:w-[38px] h-8 sm:h-[38px] flex items-center justify-center rounded-lg font-inter text-[13px] sm:text-[15px] transition-colors ${currentPage === pageNumber
-                      ? "bg-[#0171F9] text-white font-semibold"
-                      : "border border-[#E5E7EB] bg-white text-[#323152] font-medium hover:bg-gray-50"
-                    }`}
-                >
-                  {pageNumber}
-                </button>
-              ) : null;
-            })}
-            <button
-              onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-              disabled={currentPage === totalPages}
-              className={`${currentPage === totalPages ? "" : "cursor-pointer"} w-8 sm:w-[38px] h-8 sm:h-[38px] flex items-center justify-center rounded-lg border border-[#E5E7EB] bg-white disabled:opacity-40 hover:bg-gray-50 transition-colors`}
-            >
-              <ChevronRightIcon />
-            </button>
-          </div>
-        </div>
+        <Pagination
+          label="Schools pagination"
+          page={currentPage}
+          pageSize={pageSize}
+          total={total}
+          onPageChange={(page) => updateState({ page })}
+        />
       </div>
     </main>
+  );
+}
+
+// useSearchParams needs a Suspense boundary.
+export default function SchoolsPage() {
+  return (
+    <Suspense fallback={null}>
+      <SchoolsPageContent />
+    </Suspense>
   );
 }

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
 import { parseTeacherStatus } from "@/lib/function";
 import { requireRole } from "@/lib/apiAuth";
+import { RANGE_NOT_SATISFIABLE, parsePageParam } from "@/lib/pagination";
 
 export async function POST(req: NextRequest) {
   try {
@@ -124,9 +125,7 @@ export async function GET(req: NextRequest) {
     const school_id =
       req.nextUrl.searchParams.get("school_id");
 
-    const page = Math.max(1, parseInt(
-      req.nextUrl.searchParams.get("page") || "1"
-    ) || 1);
+    const page = parsePageParam(req.nextUrl.searchParams.get("page"));
 
     // A search within one school can still match many teachers, so give an
     // active search a larger page than a plain (unsearched) browse - the
@@ -160,58 +159,64 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    // Fetch teachers
-    let teachersQuery = supabase
-      .from("teachers")
-      .select("*", {
-        count: "exact",
-      })
-      .eq("school_id", school_id)
-      .order("name", {
-        ascending: true,
-      })
-      .range(offset, offset + limit - 1);
+    // The page query and the out-of-range count query share these filters, so
+    // the total always reflects the active school, search and filters.
+    // The query builder's generic types are too deep to infer through a helper.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const applyFilters = (q: any) => {
+      q = q.eq("school_id", school_id);
 
-    // Search filter
-    if (search.trim()) {
-      teachersQuery = teachersQuery.ilike(
-        "name",
-        `%${search}%`
-      );
-    }
+      // Search is always scoped by the school_id filter above.
+      if (search.trim()) {
+        q = q.ilike("name", `%${search.trim()}%`);
+      }
 
-    // Status filter
-    if (statusFilter && statusFilter !== "All") {
-      teachersQuery = teachersQuery.eq(
-        "status",
-        statusFilter === "Active" ? 1 : 0
-      );
-    }
+      // Status filter
+      if (statusFilter && statusFilter !== "All") {
+        q = q.eq("status", statusFilter === "Active" ? 1 : 0);
+      }
 
-    // Risk filter
-    if (riskFilter && riskFilter !== "All") {
-      teachersQuery = teachersQuery.eq(
-        "risk",
-        riskFilter
-      );
-    }
+      // Risk filter
+      if (riskFilter && riskFilter !== "All") {
+        q = q.eq("risk", riskFilter);
+      }
 
+      return q;
+    };
+
+    // Fetch teachers. id breaks ties between teachers with the same name so
+    // rows can't shift between pages.
     const {
       data: teachersData,
       error: teachersError,
       count,
-    } = await teachersQuery;
+    } = await applyFilters(
+      supabase
+        .from("teachers")
+        .select("*", { count: "exact" })
+    )
+      .order("name", { ascending: true })
+      .order("id", { ascending: true })
+      .range(offset, offset + limit - 1);
 
     if (teachersError) {
       // A page requested past the last available record (e.g. a stray
-      // double "Load more" click) isn't a real failure - just no more rows.
-      if (teachersError.code === "PGRST103") {
-        return NextResponse.json({
-          success: true,
-          teachers: [],
-          hasMore: false,
-          pagination: { page, limit, total: count || 0, totalPages: Math.ceil((count || 0) / limit) },
-        });
+      // double "Load more" click, or the last teacher of a page deleted) isn't
+      // a real failure - just no rows, with the real total so the client can
+      // move to the last valid page.
+      if (teachersError.code === RANGE_NOT_SATISFIABLE) {
+        const { count: total, error: countError } = await applyFilters(
+          supabase.from("teachers").select("id", { count: "exact", head: true })
+        );
+
+        if (!countError) {
+          return NextResponse.json({
+            success: true,
+            teachers: [],
+            hasMore: false,
+            pagination: { page, limit, total: total || 0, totalPages: Math.ceil((total || 0) / limit) },
+          });
+        }
       }
 
       console.error(teachersError);

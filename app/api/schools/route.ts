@@ -1,18 +1,21 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
+import {
+  RANGE_NOT_SATISFIABLE,
+  parseLimitParam,
+  parsePageParam,
+  sanitizeOrSearch,
+} from "@/lib/pagination";
 
 export async function GET(req: NextRequest) {
   try {
     const search =
       req.nextUrl.searchParams.get("search") || "";
 
-    const page = parseInt(
-      req.nextUrl.searchParams.get("page") || "1"
-    );
-
-    const limit = parseInt(
-      req.nextUrl.searchParams.get("limit") || "10"
-    );
+    // Normalised so a hand-edited URL can't request a negative offset or an
+    // unbounded page.
+    const page = parsePageParam(req.nextUrl.searchParams.get("page"));
+    const limit = parseLimitParam(req.nextUrl.searchParams.get("limit"));
 
     const risk =
       req.nextUrl.searchParams.get("risk");
@@ -22,68 +25,76 @@ export async function GET(req: NextRequest) {
 
     const offset = (page - 1) * limit;
 
-    // =========================
-    // BASE QUERY (VIEW)
-    // =========================
-    let query = supabase
-      .from("schools") // IMPORTANT CHANGE
-      // teachers(count) counts each school's teachers live (active and
-      // inactive), so the list never relies on the stored, unmaintained
-      // schools.teacher_count column.
-      .select("*, teachers(count)", { count: "exact" })
-      .order("school_name",{ ascending: true });
+    // The same filters feed the page query and the out-of-range count query,
+    // so the total always reflects the active search and filters.
+    // The query builder's generic types are too deep to infer through a helper.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const applyFilters = (q: any) => {
+      // Search (comma/parentheses stripped: they delimit .or() conditions)
+      const safeSearch = sanitizeOrSearch(search);
+      if (safeSearch) {
+        q = q.or(
+          [
+            `school_name.ilike.%${safeSearch}%`,
+            `city.ilike.%${safeSearch}%`,
+            `state.ilike.%${safeSearch}%`,
+          ].join(",")
+        );
+      }
 
-    // =========================
-    // SEARCH FILTER
-    // =========================
+      // Case-insensitive so stray casing in imported data (e.g. "Al") still
+      // matches, and DC also matches rows stored as "District of Columbia".
+      // State codes contain no LIKE wildcards, so ilike acts as an exact match.
+      if (state && state !== "All") {
+        const code = state.trim().replace(/[,()%_]/g, "");
+        q =
+          code.toUpperCase() === "DC"
+            ? q.or("state.ilike.DC,state.ilike.District of Columbia")
+            : q.ilike("state", code);
+      }
 
+      if (risk && risk !== "All") {
+        q = q.eq("calculated_risk", risk);
+      }
 
-    if (search.trim()) {
-      const safeSearch = search
-        .trim()
-        .replace(/,/g, "");
+      return q;
+    };
 
-      query = query.or(
-        [
-          `school_name.ilike.%${safeSearch}%`,
-          `city.ilike.%${safeSearch}%`,
-          `state.ilike.%${safeSearch}%`,
-        ].join(",")
-      );
-    }
-
-    // =========================
-    // STATE FILTER
-    // =========================
-    // Case-insensitive so stray casing in imported data (e.g. "Al") still
-    // matches, and DC also matches rows stored as "District of Columbia".
-    // State codes contain no LIKE wildcards, so ilike acts as an exact match.
-    if (state && state !== "All") {
-      const code = state.trim().replace(/[,()%_]/g, "");
-      query =
-        code.toUpperCase() === "DC"
-          ? query.or("state.ilike.DC,state.ilike.District of Columbia")
-          : query.ilike("state", code);
-    }
-
-    // =========================
-    // RISK FILTER (NOW WORKS)
-    // =========================
-    if (risk && risk !== "All") {
-      query = query.eq("calculated_risk", risk);
-    }
-
-    // =========================
-    // SORT + PAGINATION
-    // =========================
-    query = query
+    // teachers(count) counts each school's teachers live (active and
+    // inactive), so the list never relies on the stored, unmaintained
+    // schools.teacher_count column. Ordering is total (id breaks ties), so a
+    // row can't move between pages.
+    const { data: rawSchools, error, count } = await applyFilters(
+      supabase
+        .from("schools")
+        .select("*, teachers(count)", { count: "exact" })
+    )
+      .order("school_name", { ascending: true })
       .order("created_at", { ascending: false })
-      .order("id", { ascending: false }) // stability
+      .order("id", { ascending: false })
       .range(offset, offset + limit - 1);
 
-    const { data: rawSchools, error, count } = await query;
-
     if (error) {
+      // A page past the last row (stale URL, deleted schools, a changed
+      // filter) is not a failure: return no rows plus the real total so the
+      // client can move to the last valid page.
+      if (error.code === RANGE_NOT_SATISFIABLE) {
+        const { count: total, error: countError } = await applyFilters(
+          supabase.from("schools").select("id", { count: "exact", head: true })
+        );
+
+        if (!countError) {
+          return NextResponse.json({
+            success: true,
+            schools: [],
+            total: total || 0,
+            page,
+            limit,
+            totalPages: Math.ceil((total || 0) / limit),
+          });
+        }
+      }
+
       console.error("Supabase Error:", error);
 
       return NextResponse.json(
@@ -103,21 +114,6 @@ export async function GET(req: NextRequest) {
         teacher_count: teachers?.[0]?.count ?? 0,
       })
     );
-
-    // =========================
-    // STATES LIST (still from base table)
-    // =========================
-    // const { data: statesData } = await supabase
-    //   .from("schools")
-    //   .select("state");
-
-    // const states = [
-    //   ...new Set(
-    //     (statesData || [])
-    //       .map((s: any) => s.state)
-    //       .filter(Boolean)
-    //   ),
-    // ].sort();
 
     return NextResponse.json({
       success: true,
