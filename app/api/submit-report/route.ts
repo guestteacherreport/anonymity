@@ -10,6 +10,16 @@ import {
   FEEDBACK_ONLY_LIMIT_MESSAGE,
   startOfUtcDay,
 } from "@/lib/feedbackOnly";
+import {
+  isStaleRatingPayload,
+  parsePositiveId,
+  RATING_VERSION_CURRENT,
+  ratingsToColumns,
+  SCHOOL_NOT_FOUND_MESSAGE,
+  STALE_FORM_MESSAGE,
+  TEACHER_NOT_FOUND_MESSAGE,
+  validateRatings,
+} from "@/lib/reviewQuestions";
 
 export async function POST(req: Request) {
   try {
@@ -40,12 +50,90 @@ export async function POST(req: Request) {
       postAs,
       yourName,
       schoolAssociation,
-      sentiments,
       city,
       publishImmediately,
       publishDelayDays,
       jobId,
     } = body;
+
+    // ── Feature 2.3 validation ────────────────────────────────────────────
+    // Everything here runs before any further database lookup, the AI calls
+    // or the insert, so a rejected request writes nothing and costs nothing.
+    // `sentiments` from the client is intentionally ignored: new-format
+    // reports don't get a legacy-style sentiment value.
+
+    // 1. An old cached form (five questions, no ratingVersion).
+    if (isStaleRatingPayload(body)) {
+      return NextResponse.json(
+        { error: "FORM_OUTDATED", message: STALE_FORM_MESSAGE },
+        { status: 409 }
+      );
+    }
+
+    // 2. All ten answers are mandatory - for feedback-only reports too.
+    const ratingCheck = validateRatings(ratings);
+    if (!ratingCheck.ok) {
+      return NextResponse.json(
+        { error: "INVALID_RATINGS", message: ratingCheck.message, field: ratingCheck.field },
+        { status: 400 }
+      );
+    }
+
+    // 3. The school must exist (the form always sends one chosen from the list).
+    const validSchoolId = parsePositiveId(schoolId);
+    if (validSchoolId === null) {
+      return NextResponse.json(
+        { error: "SCHOOL_NOT_FOUND", message: SCHOOL_NOT_FOUND_MESSAGE, field: "schoolId" },
+        { status: 400 }
+      );
+    }
+
+    const { data: schoolRow, error: schoolLookupError } = await supabase
+      .from("schools")
+      .select("id")
+      .eq("id", validSchoolId)
+      .maybeSingle();
+
+    if (schoolLookupError) {
+      return NextResponse.json({ error: schoolLookupError.message }, { status: 500 });
+    }
+
+    if (!schoolRow) {
+      return NextResponse.json(
+        { error: "SCHOOL_NOT_FOUND", message: SCHOOL_NOT_FOUND_MESSAGE, field: "schoolId" },
+        { status: 400 }
+      );
+    }
+
+    // 4. A supplied teacherId must reference an existing teacher (there is no
+    //    foreign key, so a deleted or stale id would otherwise save a report
+    //    that can never reach any teacher rating). A custom typed name without
+    //    an id is unaffected.
+    let validTeacherId: number | null = null;
+    if (teacherId) {
+      validTeacherId = parsePositiveId(teacherId);
+      let teacherExists = false;
+
+      if (validTeacherId !== null) {
+        const { data: teacherRow, error: teacherLookupError } = await supabase
+          .from("teachers")
+          .select("id")
+          .eq("id", validTeacherId)
+          .maybeSingle();
+
+        if (teacherLookupError) {
+          return NextResponse.json({ error: teacherLookupError.message }, { status: 500 });
+        }
+        teacherExists = Boolean(teacherRow);
+      }
+
+      if (!teacherExists) {
+        return NextResponse.json(
+          { error: "TEACHER_NOT_FOUND", message: TEACHER_NOT_FOUND_MESSAGE, field: "teacherId" },
+          { status: 400 }
+        );
+      }
+    }
 
     // Normal Job ID report, or private feedback-only submission ("I don't
     // have a Job ID"). Feedback-only requires the guest_teacher role and an
@@ -68,10 +156,11 @@ export async function POST(req: Request) {
       // is only for a clean error in the common case.
       const { count: todayCount, error: countError } = await supabase
         .from("reports")
-        .select("id", { count: "exact", head: true })
+        .select("id", { count: "exact" })
         .eq("user_id", user_id)
         .eq("feedback_only", true)
-        .gte("created_at", startOfUtcDay().toISOString());
+        .gte("created_at", startOfUtcDay().toISOString())
+        .limit(0);
 
       if (countError) {
         return NextResponse.json({ error: countError.message }, { status: 500 });
@@ -124,20 +213,49 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "A valid publishing delay is required" }, { status: 400 });
     }
 
+    // AI analysis runs BEFORE anything is written (including a new teacher
+    // record), so if it fails the request leaves no trace: no report, no teacher.
+    // The response says nothing about the report's content.
+    let aiReportAnalysis;
+    try {
+      aiReportAnalysis = await analyzeReport({
+        ratings: ratingCheck.ratings,
+        feedback,
+        selectedTags,
+        returnToSchool,
+        returnToTeacher,
+        schoolComment,
+        teacherComment
+      });
+    } catch (analysisError) {
+      console.error(
+        "Report analysis failed:",
+        analysisError instanceof Error ? analysisError.message : "unknown error"
+      );
+      return NextResponse.json(
+        {
+          error: "ANALYSIS_UNAVAILABLE",
+          message:
+            "We couldn't analyze your report right now, so it was not submitted. Nothing was saved. Please try again in a few minutes.",
+        },
+        { status: 503 }
+      );
+    }
+
     // Resolve the teacher: use the selected teacherId if one came from the
     // dropdown, otherwise treat teacherName as a custom entry - reuse a
     // matching teacher at this school if one already exists (case-insensitive),
     // or create a new teacher record for it.
-    let resolvedTeacherId = teacherId || null;
+    let resolvedTeacherId = validTeacherId;
     const trimmedTeacherName = typeof teacherName === "string" ? teacherName.trim() : "";
 
-    if (!resolvedTeacherId && trimmedTeacherName && schoolId) {
+    if (!resolvedTeacherId && trimmedTeacherName) {
       const escapedTeacherName = trimmedTeacherName.replace(/[%_\\]/g, (match) => `\\${match}`);
 
       const { data: existingTeacher, error: existingTeacherError } = await supabase
         .from("teachers")
         .select("id")
-        .eq("school_id", schoolId)
+        .eq("school_id", validSchoolId)
         .ilike("name", escapedTeacherName)
         .maybeSingle();
 
@@ -152,7 +270,7 @@ export async function POST(req: Request) {
         // keeps the typed name in teacher_name only.
         const { data: newTeacher, error: newTeacherError } = await supabase
           .from("teachers")
-          .insert({ name: trimmedTeacherName, school_id: schoolId, status: 1 })
+          .insert({ name: trimmedTeacherName, school_id: validSchoolId, status: 1 })
           .select("id")
           .single();
 
@@ -163,16 +281,6 @@ export async function POST(req: Request) {
         resolvedTeacherId = newTeacher.id;
       }
     }
-
-    const aiReportAnalysis = await analyzeReport({
-      ratings,
-      feedback,
-      selectedTags,
-      returnToSchool,
-      returnToTeacher,
-      schoolComment,
-      teacherComment
-    });
 
     const createdDate = new Date().toISOString();
 
@@ -192,7 +300,7 @@ export async function POST(req: Request) {
           city,
           school_name: schoolName,
 
-          school_id: schoolId || null,
+          school_id: validSchoolId,
 
           teacher_id: resolvedTeacherId,
 
@@ -202,20 +310,12 @@ export async function POST(req: Request) {
 
           grade_level: gradeLevel,
 
-          classroom_behavior:
-            ratings?.classroomBehavior ?? null,
-
-          lesson_preparedness:
-            ratings?.lessonPreparedness ?? null,
-
-          staff_friendliness:
-            ratings?.staffFriendliness ?? null,
-
-          school_cleanliness:
-            ratings?.schoolCleanliness ?? null,
-
-          support_level:
-            ratings?.supportLevel ?? null,
+          // Feature 2.3: new-format report. The ten answers go in the new
+          // rating_* columns; the five legacy columns are never written (they
+          // stay null) and Teacher / School Rating are generated by the
+          // database from the answers.
+          rating_version: RATING_VERSION_CURRENT,
+          ...ratingsToColumns(ratingCheck.ratings),
 
           feedback,
 
@@ -257,22 +357,13 @@ export async function POST(req: Request) {
 
           school_association: schoolAssociation,
 
-          sentiments,
           AI_sentiment: aiReportAnalysis.sentiment,
 
           AI_riskLevel: aiReportAnalysis.risk_level,
 
-          AI_teacherStrength:
-            aiReportAnalysis.teacher_strengths,
+          // Strengths / issues are no longer generated or stored for new reports
+          // (their columns are nullable and stay NULL).
 
-          AI_teacherIssues:
-            aiReportAnalysis.teacher_issues,
-
-          AI_schoolStrength:
-            aiReportAnalysis.school_strengths,
-
-          AI_schoolIssues:
-            aiReportAnalysis.school_issues,
           publish: feedbackOnly ? 0 : publishImmediately,
           publish_delay_days: delayDays,
           created_at: createdDate,

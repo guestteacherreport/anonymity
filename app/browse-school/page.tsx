@@ -1,13 +1,15 @@
 "use client";
 
 import Link from "next/link";
+import { aggregateRatingText, aggregateRatingValue, aggregateReviewCount, earlierReviewsText, hasNewRatings } from "@/lib/reviewQuestions";
 import Header from "../components/Header";
 import Footer from "../components/Footer";
-import { forwardRef, useEffect, useState } from "react";
-import { ChevronLeftIcon, ChevronRightIcon } from "@/lib/icons";
+import BrowseListFallback from "../components/BrowseListFallback";
+import Pagination from "../components/Pagination";
+import { forwardRef, Suspense } from "react";
 import { ObjectType } from "@/lib/types";
-import { useDebounce } from "@/lib/useDebounce";
-import { useRouter } from "next/navigation";
+import { useBrowseList } from "@/lib/useBrowseList";
+import { SCHOOL_GRADE_OPTIONS, detailHref, type BrowseState } from "@/lib/browseList";
 import DatePicker from "react-datepicker";
 
 import "react-datepicker/dist/react-datepicker.css";
@@ -96,6 +98,9 @@ interface School {
   grade_level: [];
   sentiment: SentimentType;
   avg_rating: number;
+  display_avg_rating?: number | null;
+  rating_avg?: number | null;
+  rating_review_count?: number | null;
   return_to_school_percentage: number;
   total_reports: number;
   calculated_risk: SentimentType;
@@ -173,8 +178,8 @@ function getSentimentStyle(sentiment: SentimentType) {
   }
 }
 
-function SchoolCard({ school }: { school: School }) {
-  const ratingColor = getRatingColor(school.avg_rating);
+function SchoolCard({ school, listState, onNavigate }: { school: School; listState: BrowseState; onNavigate: () => void }) {
+  const ratingColor = getRatingColor(aggregateRatingValue(school as any) ?? 0);
   const schoolratingColor = getRatingColor(school.return_to_school_percentage);
   const sentimentStyle = getSentimentStyle(school.sentiment);
 
@@ -200,7 +205,8 @@ function SchoolCard({ school }: { school: School }) {
                 })}
               </div>
             </div>
-            {school?.sentiment && <span className={`flex-shrink-0 h-fit inline-flex px-2 py-1 w-fit rounded font-[Inter] text-xs font-semibold leading-[15px] ${sentimentStyle.bg} ${sentimentStyle.text}`}>
+            {/* The legacy five-question sentiment is not recalculated for new-format reviews, so it is hidden once a school has any. */}
+            {school?.sentiment && !hasNewRatings(school as any) && <span className={`flex-shrink-0 h-fit inline-flex px-2 py-1 w-fit rounded font-[Inter] text-xs font-semibold leading-[15px] ${sentimentStyle.bg} ${sentimentStyle.text}`}>
               {school.sentiment}
             </span>}
           </div>
@@ -214,7 +220,7 @@ function SchoolCard({ school }: { school: School }) {
               <span className="text-[#434654] font-[Inter] text-xs font-normal leading-[13px] sm:leading-[15px] opacity-80">Avg Rating</span>
               <div className="flex justify-left items-center gap-1 mt-1">
                 <span className="font-[Inter] text-base sm:text-lg font-semibold leading-6 sm:leading-7" style={{ color: ratingColor }}>
-                  {school.avg_rating}
+                  {aggregateRatingText(school as any, "0")}
                 </span>
                 <div className="hidden sm:flex">
                   <StarOutlineIcon color={ratingColor} />
@@ -230,10 +236,13 @@ function SchoolCard({ school }: { school: School }) {
             </div>
             <div className="w-px h-[52px] bg-[#DADADA] opacity-40 flex-shrink-0" />
             <div className="flex flex-col flex-1 p-2 sm:p-2.5 rounded-lg bg-white">
-              <span className="text-[#434654] font-[Inter] text-xs font-normal leading-[13px] sm:leading-[15px] tracking-[-0.5px] opacity-80">Reviews</span>
-              <span className="text-[#191C1D] font-[Inter] text-base sm:text-lg font-semibold leading-6 sm:leading-7 mt-1">{school.total_reports}</span>
+              <span className="text-[#434654] font-[Inter] text-xs font-normal leading-[13px] sm:leading-[15px] tracking-[-0.5px] opacity-80">{hasNewRatings(school as any) ? "New reviews" : "Reviews"}</span>
+              <span className="text-[#191C1D] font-[Inter] text-base sm:text-lg font-semibold leading-6 sm:leading-7 mt-1">{aggregateReviewCount(school as any)}</span>
             </div>
           </div>
+          {earlierReviewsText(school as any) && (
+            <p className="text-[#434654] font-[Inter] text-xs font-normal leading-[15px] opacity-80">{earlierReviewsText(school as any)}</p>
+          )}
 
           {/* Divider */}
           <div className="h-px w-full bg-[#DADADA] opacity-40" />
@@ -250,7 +259,8 @@ function SchoolCard({ school }: { school: School }) {
         {/* View Details + Submit a Report buttons */}
         <div className="flex items-center gap-2 mt-auto">
           <Link
-            href={`/school/${school.id}`}
+            href={detailHref(`/school/${school.id}`, listState)}
+            onClick={onNavigate}
             className="flex flex-1 items-center justify-center gap-2 py-2 sm:py-2.5 px-4 sm:px-6 rounded-md bg-[#0171F9] text-white font-[Inter] text-xs sm:text-sm font-medium leading-6 hover:bg-blue-700 transition-colors cursor-pointer"
           >
             View Details
@@ -269,130 +279,44 @@ function SchoolCard({ school }: { school: School }) {
 
 
 
-const gradeOptions = ["Pre-K", "Elementary", "Middle School", "High School", "Special Ed"];
+// Defined at module level so it is not re-created on every render.
+const YearInput = forwardRef<
+  HTMLButtonElement,
+  { value?: string; onClick?: () => void }
+>(({ value, onClick }, ref) => (
+  <button
+    ref={ref}
+    type="button"
+    onClick={onClick}
+    className="ml-1 w-full bg-transparent outline-none border-none font-[Inter] text-xs font-normal text-[#121212] placeholder:text-[#6B7280]"
+  >
+    {value || "Select School Year"}
+  </button>
+));
 
-export default function BrowseSchoolPage() {
-  const router = useRouter();
-  const [fetchedSchools, setFetchedSchools] = useState<Report[]>([]);
-  const [currentPage, setCurrentPage] = useState(1);
-  const [totalPages, setTotalPages] = useState(0);
-  const [searchInput, setSearchInput] = useState<ObjectType>({});
-  const [filters, setFilters] = useState<ObjectType>({});
-  const [loading, setLoading] = useState<boolean>(true);
-  const [firstLoad, setFirstLoad] = useState<boolean>(true);
-  const [searchingLoad, setSearchingLoad] = useState<boolean>(false);
-  const [pageLoading, setPageLoading] = useState<boolean>(false);
-  const [selectedYear, setSelectedYear] = useState<Date | null>(null);
+YearInput.displayName = "YearInput";
 
-  const schoolYear = selectedYear
-    ? `${selectedYear.getFullYear()}-${selectedYear.getFullYear() + 1}`
-    : "Select School Year";
+const gradeOptions = SCHOOL_GRADE_OPTIONS;
 
-  const debouncedFilters = useDebounce(filters, 1000);
+// The list's page, page size, search and filters live in the URL (see
+// lib/useBrowseList.ts), so Back from a school, a refresh or a shared link
+// all return to the same place.
+function BrowseSchoolContent() {
+  const list = useBrowseList<School>({
+    kind: "school",
+    endpoint: "/api/browse-schools",
+    resultKey: "schools",
+    searchParam: "searchBySchool",
+  });
+  const { state, items: fetchedSchools, initialLoading, refreshing } = list;
+  const currentPage = state.page;
 
-  const YearInput = forwardRef<
-    HTMLButtonElement,
-    { value?: string; onClick?: () => void }
-  >(({ value, onClick }, ref) => (
-    <button
-      ref={ref}
-      type="button"
-      onClick={onClick}
-      className="ml-1 w-full bg-transparent outline-none border-none font-[Inter] text-xs font-normal text-[#121212] placeholder:text-[#6B7280]"
-    >
-      {value || "Select School Year"}
-    </button>
-  ));
-
-  YearInput.displayName = "YearInput";
-
-  const loadSchools = async () => {
-    try {
-
-
-      if (firstLoad) {
-        setLoading(true);
-      }
-
-      const params = new URLSearchParams({
-        page: String(currentPage),
-        limit: "10",
-        location: filters.location || "",
-        year: schoolYear != "Select School Year" ? schoolYear : ""
-      });
-
-      filters.grade?.forEach((g: string) => {
-        params.append("grade", g);
-      });
-
-      filters.rating?.forEach((r: string) => {
-        params.append("rating", r);
-      });
-
-      if (searchInput?.school_name?.trim()) {
-        params.append("searchBySchool", searchInput.school_name.trim());
-      }
-
-      if (searchInput?.teacher_name?.trim()) {
-        params.append("searchByTeacher", searchInput.teacher_name.trim());
-      }
-
-      const response = await fetch(
-        `/api/browse-schools?${params.toString()}`
-      );
-
-      if (!response.ok) {
-        throw new Error("Failed to fetch schools");
-      }
-
-      const result = await response.json();
-
-      setFetchedSchools(result?.schools || []);
-      setTotalPages(result?.pagination?.totalPages || 0);
-      setFirstLoad(false);
-    } catch (err) {
-      console.error("Error loading reports:", err);
-      setLoading(false);
-      setPageLoading(false);
-      setFirstLoad(false);
-      setSearchingLoad(false);
-    } finally {
-      setLoading(false);
-      setFirstLoad(false);
-      setPageLoading(false);
-      setSearchingLoad(false);
-    }
-  };
-
-  useEffect(() => {
-    setLoading(true);
-    if (currentPage !== 1) {
-      setCurrentPage(1);
-
-    } else {
-      loadSchools();
-    }
-
-  }, [debouncedFilters]);
-
-
-  useEffect(() => {
-
-    if (!searchingLoad) {
-      loadSchools();
-      setPageLoading(true);
-    }
-
-  }, [currentPage]);
-
-  useEffect(() => {
-
-    if (searchingLoad) {
-      loadSchools();
-      setLoading(true);
-    }
-  }, [searchingLoad])
-
+  const selectedYear = state.year ? new Date(Number(state.year.slice(0, 4)), 0, 1) : null;
+  const schoolYear = state.year || "Select School Year";
+  const hasFilters = !!(state.q || state.location || state.year || state.grades.length || state.ratings.length);
+  // Skeleton on the first load and whenever there is nothing to dim yet.
+  const loading = initialLoading || (refreshing && fetchedSchools.length === 0);
+  const pageLoading = refreshing && !initialLoading;
 
   return (
     <div className="min-h-screen bg-[#F8FAFE] flex flex-col">
@@ -420,8 +344,15 @@ export default function BrowseSchoolPage() {
                 <SearchIcon />
                 <input
                   type="text"
-                  value={searchInput?.school_name || ""}
-                  onChange={(e) => { setSearchInput({ ...searchInput, school_name: e.target.value }); }}
+                  value={list.searchInput}
+                  onChange={(e) => list.onSearchChange(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      list.submitSearch();
+                    }
+                  }}
+                  aria-label="Search by School Name"
                   placeholder="Search by School Name..."
                   className="flex-1 bg-transparent text-[#737685] font-[Inter] text-xs sm:text-base font-normal outline-none placeholder:text-[#737685] min-w-0"
                 />
@@ -438,11 +369,8 @@ export default function BrowseSchoolPage() {
                 />
               </div> */}
               {/* Search button */}
-              <button disabled={searchingLoad} onClick={() => {
-                setSearchingLoad(true);
-                setCurrentPage(1);
-              }} className="flex-shrink-0 h-12 sm:h-[54px] px-6 sm:px-11 bg-[#0171F9] text-white font-[Inter] text-xs sm:text-sm font-semibold leading-5 rounded-lg hover:bg-blue-700 transition-colors cursor-pointer whitespace-nowrap">
-                {searchingLoad ? "Searching..." : "Search"}
+              <button type="button" onClick={list.submitSearch} className="flex-shrink-0 h-12 sm:h-[54px] px-6 sm:px-11 bg-[#0171F9] text-white font-[Inter] text-xs sm:text-sm font-semibold leading-5 rounded-lg hover:bg-blue-700 transition-colors cursor-pointer whitespace-nowrap">
+                Search
               </button>
             </div>
           </div>
@@ -460,16 +388,9 @@ export default function BrowseSchoolPage() {
                 {/* Filter header */}
                 <div className="flex items-end justify-between mb-5 sm:mb-7">
                   <span className="font-[Outfit] text-lg font-medium leading-5 text-black">Filter</span>
-                  {Object.values(filters).some((value) => {
-                    if (Array.isArray(value)) return value.length > 0;
-                    return !!value;
-                  }) &&
+                  {hasFilters &&
 
-                    <button onClick={() => {
-                      setFilters({})
-                      setSelectedYear(null)
-                      setSearchInput({})
-                    }} className="font-[Outfit] text-sm  font-medium leading-5 text-[#0171F9] hover:underline cursor-pointer">
+                    <button onClick={list.clearAll} className="font-[Outfit] text-sm  font-medium leading-5 text-[#0171F9] hover:underline cursor-pointer">
                       Clear all
                     </button>}
                 </div>
@@ -485,9 +406,15 @@ export default function BrowseSchoolPage() {
 
                     <input
                       type="text"
-                      onChange={(e) => setFilters({ ...filters, ["location"]: e.target.value })}
+                      onChange={(e) => list.onLocationChange(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                          e.preventDefault();
+                          list.submitSearch();
+                        }
+                      }}
                       placeholder="City or Zip Code"
-                      value={filters?.location || ""}
+                      value={list.locationInput}
                       className="ml-1 w-full bg-transparent outline-none border-none font-[Inter] text-xs font-normal text-[#121212] placeholder:text-[#6B7280]"
                     />
                   </div>
@@ -500,10 +427,11 @@ export default function BrowseSchoolPage() {
 
                   <DatePicker
                     selected={selectedYear}
-                    onChange={(date: any) => {
-                      setSelectedYear(date)
-                      setFilters({ ...filters, ["year"]: schoolYear })
-
+                    onChange={(date: Date | null) => {
+                      list.update({
+                        year: date ? `${date.getFullYear()}-${date.getFullYear() + 1}` : "",
+                        page: 1,
+                      });
                     }}
                     showYearPicker
                     dateFormat="yyyy"
@@ -524,21 +452,14 @@ export default function BrowseSchoolPage() {
                       >
                         <input
                           type="checkbox"
-                          checked={(filters.grade || []).includes(grade)}
+                          checked={state.grades.includes(grade)}
                           onChange={(e) => {
-                            if (e.target.checked) {
-                              setFilters((prev: any) => ({
-                                ...prev,
-                                grade: [...(prev.grade || []), grade],
-                              }));
-                            } else {
-                              setFilters((prev: any) => ({
-                                ...prev,
-                                grade: (prev.grade || []).filter(
-                                  (item: string) => item !== grade
-                                ),
-                              }));
-                            }
+                            list.update({
+                              grades: e.target.checked
+                                ? [...state.grades, grade]
+                                : state.grades.filter((item: string) => item !== grade),
+                              page: 1,
+                            });
                           }}
                           className="peer sr-only"
                         />
@@ -575,21 +496,14 @@ export default function BrowseSchoolPage() {
                       >
                         <input
                           type="checkbox"
-                          checked={(filters.rating || []).includes(item.value)}
+                          checked={state.ratings.includes(item.value)}
                           onChange={(e) => {
-                            if (e.target.checked) {
-                              setFilters((prev: any) => ({
-                                ...prev,
-                                rating: [...(prev.rating || []), item.value],
-                              }));
-                            } else {
-                              setFilters((prev: any) => ({
-                                ...prev,
-                                rating: (prev.rating || []).filter(
-                                  (rating: string) => rating !== item.value
-                                ),
-                              }));
-                            }
+                            list.update({
+                              ratings: e.target.checked
+                                ? [...state.ratings, item.value]
+                                : state.ratings.filter((rating: number) => rating !== item.value),
+                              page: 1,
+                            });
                           }}
                           className="peer sr-only"
                         />
@@ -669,13 +583,7 @@ export default function BrowseSchoolPage() {
               </div>
               : ""}
             {!loading && fetchedSchools.length === 0 && (
-              <NoSchoolsFound
-                onReset={() => {
-                  setFilters({});
-                  setSelectedYear(null);
-                  setSearchInput({});
-                }}
-              />
+              <NoSchoolsFound onReset={list.clearAll} />
             )}
             {/* School cards grid */}
             {!loading && fetchedSchools?.length > 0 &&
@@ -684,63 +592,29 @@ export default function BrowseSchoolPage() {
 
                 <div className="sm:min-h-[600px] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-2 gap-4 sm:gap-5 lg:gap-7 content-start w-full">
                   {fetchedSchools.map((school: any, idx: number) => (
-                    <SchoolCard key={idx} school={school} />
+                    <SchoolCard key={school.id ?? idx} school={school} listState={state} onNavigate={list.saveScrollForReturn} />
                   ))}
                 </div>
 
 
 
-                <div className="flex items-center justify-center gap-3 mt-6 sm:mt-9 relative">
-                  <div className="flex items-center gap-1 sm:gap-2">
-                    <button onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                      disabled={currentPage === 1} className={`w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center rounded-md border border-[rgba(0,0,0,0.08)] disabled:cursor-not-allowed disabled:opacity-40 bg-white hover:bg-gray-50 transition-colors ${currentPage == 1 ? "" : "cursor-pointer"}`}>
-                      <ChevronLeftIcon />
-                    </button>
-                    {(() => {
-                      const pageWindow = 4;
-                      const startPage = Math.max(1, currentPage - Math.floor(pageWindow / 2));
-                      const endPage = Math.min(totalPages, startPage + pageWindow - 1);
-                      const adjustedStart = Math.max(1, endPage - pageWindow + 1);
-
-                      return Array.from(
-                        { length: Math.min(pageWindow, totalPages) },
-                        (_, i) => adjustedStart + i
-                      ).map((page) => (
-                        <button
-                          key={page}
-                          onClick={() => {
-                            setCurrentPage(page)
-                          }}
-                          className={`w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center rounded-md font-inter text-xs sm:text-sm font-medium transition-colors cursor-pointer ${page === currentPage
-                            ? "bg-[#0171F9] border border-[#0171F9] text-white"
-                            : "border border-[rgba(0,0,0,0.08)] bg-white text-[#0171F9] hover:bg-gray-50"
-                            }`}
-                        >
-                          {page}
-                        </button>
-                      ));
-                    })()}
-
-
-                    <button onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                      disabled={currentPage === totalPages}
-                      className="w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center rounded-md border border-[rgba(0,0,0,0.08)] bg-white hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer">
-                      <ChevronRightIcon />
-                    </button>
-
-                  </div>
-
-
-                  <div className="text-sm text-gray-500 absolute right-0">
-                    {pageLoading && (
-                      <div className="flex items-center gap-2">
-                        <div className="w-4 h-4 border-2 border-black border-t-white rounded-full animate-spin" />
-                        <span>Loading...</span>
-                      </div>
-                    )}
-                  </div>
-
-                </div></div>}
+                <div className="relative flex items-center justify-center mt-6 sm:mt-9">
+                  {pageLoading && (
+                    <div className="absolute right-0 text-sm text-gray-500 flex items-center gap-2">
+                      <div className="w-4 h-4 border-2 border-black border-t-white rounded-full animate-spin" />
+                      <span>Loading...</span>
+                    </div>
+                  )}
+                  <Pagination
+                    label="Schools pagination"
+                    page={currentPage}
+                    pageSize={state.pageSize}
+                    total={list.total}
+                    onPageChange={(page) => list.update({ page })}
+                    centered
+                  />
+                </div>
+              </div>}
           </div>
 
         </div>
@@ -748,5 +622,14 @@ export default function BrowseSchoolPage() {
 
       <Footer />
     </div>
+  );
+}
+
+// useSearchParams (the list state is read from the URL) needs a Suspense boundary.
+export default function BrowseSchoolPage() {
+  return (
+    <Suspense fallback={<BrowseListFallback title="Browse By School Name" />}>
+      <BrowseSchoolContent />
+    </Suspense>
   );
 }

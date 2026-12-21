@@ -1,6 +1,7 @@
 import OpenAI from "openai";
 import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/apiAuth";
+import { getOpenAIModel } from "@/lib/openaiModel";
 
 export async function GET() {
   try {
@@ -13,7 +14,7 @@ export async function GET() {
 
     const response =
       await openai.chat.completions.create({
-        model: "gpt-4.0-mini",
+        model: getOpenAIModel(),
 
         messages: [
           {

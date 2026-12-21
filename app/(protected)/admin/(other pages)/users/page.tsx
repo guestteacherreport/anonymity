@@ -1,10 +1,14 @@
 "use client";
 
-import { ChevronLeftIcon, ChevronRightIcon, DeleteWarningIcon } from "@/lib/icons";
-import { useState, useEffect } from "react";
+import { DeleteWarningIcon } from "@/lib/icons";
+import { useState, useEffect, useRef } from "react";
 import toast from "react-hot-toast";
 import { useDebounce } from "@/lib/useDebounce";
+import { RoleFilterIcon, FilterValueLabel } from "@/app/components/FilterIcons";
+import type { UserStats } from "@/lib/adminUserStats";
 import { useRouter } from "next/navigation";
+import { SkeletonTableRows } from "@/app/components/AdminSkeletons";
+import Pagination from "@/app/components/Pagination";
 
 type UserRole = "admin" | "guest_teacher" | "";
 
@@ -49,12 +53,29 @@ const CloseIcon = () => (
   </svg>
 );
 
+const ChevronDownIcon = () => (
+  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <path d="M4 6l4 4 4-4" stroke="#121212" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+);
+
+
+type RoleFilter = "All" | "admin" | "guest_teacher";
+
+// Users per page (the list has no page-size selector).
+const USERS_PER_PAGE = 10;
+
 export default function UsersRolesPage() {
   const router = useRouter();
   const [users, setUsers] = useState<User[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
+  const [roleFilter, setRoleFilter] = useState<RoleFilter>("All");
+  // Global user counts (total / admins / guest teachers): independent of the
+  // list's search, role filter and page; refreshed after create, edit and delete.
+  const [stats, setStats] = useState<UserStats | null>(null);
+  const [statsFailed, setStatsFailed] = useState(false);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [userName, setUserName] = useState("");
   const [emailAddress, setEmailAddress] = useState("");
@@ -71,19 +92,60 @@ export default function UsersRolesPage() {
   });
   const [isDeleting, setIsDeleting] = useState(false);
 const [currentPage, setCurrentPage] = useState(1);
-  const [totalPages, setTotalPages] = useState(0);
   const [totalUsers, setTotalUsers] = useState(0);
   const debouncedSearch = useDebounce(search, 1000);
   
+  const fetchStats = async () => {
+    try {
+      const res = await fetch("/api/admin/users/stats", { cache: "no-store" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success || !data.stats) throw new Error(data.message || "Failed to load user statistics");
+      setStats(data.stats as UserStats);
+      setStatsFailed(false);
+    } catch (err) {
+      console.error("Error fetching user statistics:", err);
+      setStatsFailed(true);
+    }
+  };
+
+  useEffect(() => {
+    fetchStats();
+  }, []);
+
    useEffect(() => {
     setCurrentPage(1);
   }, [debouncedSearch]);
 
+  // A new search always lands on page 1 (the effect above). When the admin was
+  // on a later page, this effect would first fetch "new search, old page" and
+  // then again once the page reset to 1. Skip that first, throw-away request:
+  // the reset re-runs this effect with page 1 and fetches the right results.
+  const fetchedSearch = useRef(debouncedSearch);
   useEffect(() => {
+    if (debouncedSearch !== fetchedSearch.current) {
+      fetchedSearch.current = debouncedSearch;
+      if (currentPage !== 1) return;
+    }
     fetchUsers();
-  }, [currentPage, debouncedSearch]);
+  }, [currentPage, debouncedSearch, roleFilter]);
+
+  // Only the newest users request may update the list: starting another one
+  // (search, page, role filter, or a refresh after an edit) cancels the one in
+  // flight, and leaving the page cancels it too.
+  const usersRequest = useRef<AbortController | null>(null);
+  useEffect(() => () => usersRequest.current?.abort(), []);
+
+  const filtersActive = Boolean(search.trim() || roleFilter !== "All");
+  const clearFilters = () => {
+    setSearch("");
+    setRoleFilter("All");
+    setCurrentPage(1);
+  };
 
   const fetchUsers = async (refresh = false) => {
+    usersRequest.current?.abort();
+    const controller = new AbortController();
+    usersRequest.current = controller;
     try {
       if (refresh) {
         setIsLoading(true);
@@ -91,22 +153,25 @@ const [currentPage, setCurrentPage] = useState(1);
 	
 	const params = new URLSearchParams({
         page: currentPage.toString(),
-        limit: "10",
+        limit: String(USERS_PER_PAGE),
         ...(debouncedSearch && { search: debouncedSearch }),
+        ...(roleFilter !== "All" && { role: roleFilter }),
       });
 	  
-      const response = await fetch(`/api/admin/users?${params}`);
+      const response = await fetch(`/api/admin/users?${params}`, { signal: controller.signal });
       if (!response.ok) throw new Error("Failed to fetch users");
       const data = await response.json();
       setUsers(data.users || []);
-      setTotalPages(data.pagination.totalPages || 0);
       setTotalUsers(data.pagination.total || 0);
       setError("");
     } catch (err) {
+      // A cancelled request is not an error; the request that replaced it
+      // reports its own result and settles the loading state.
+      if (controller.signal.aborted) return;
       setError(err instanceof Error ? err.message : "An error occurred");
       setUsers([]);
     } finally {
-      setIsLoading(false);
+      if (!controller.signal.aborted) setIsLoading(false);
     }
   };
 
@@ -175,6 +240,7 @@ const [currentPage, setCurrentPage] = useState(1);
       const successMessage = editingUser ? "User updated successfully" : "User created successfully";
       
       await fetchUsers();
+      fetchStats();
       setIsSidebarOpen(false);
       toast.success(successMessage)
       setSubmitMessage({ type: "", text: "" });
@@ -256,6 +322,7 @@ const [currentPage, setCurrentPage] = useState(1);
       toast.success("User deleted successfully");
       closeDeleteConfirm();
       await fetchUsers();
+      fetchStats();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "An error occurred");
     } finally {
@@ -287,19 +354,80 @@ const [currentPage, setCurrentPage] = useState(1);
           </button>
         </div>
 
+        {/* User statistics (global: not affected by the search or filter below) */}
+        <section aria-label="User statistics" className="mb-4 sm:mb-6">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
+            {[
+              { label: "Total users", value: stats?.total, color: "text-[#121212]" },
+              { label: "Guest teachers", value: stats?.guestTeachers, color: "text-[#10B981]" },
+              { label: "Admins", value: stats?.admins, color: "text-[#0171F9]" },
+            ].map((item) => (
+              <div key={item.label} className="bg-white rounded-lg px-4 py-3 sm:px-5 sm:py-4">
+                <p className="font-inter text-xs sm:text-sm text-[#6F6C70]">{item.label}</p>
+                <p className={`font-outfit font-semibold text-2xl sm:text-3xl mt-1 ${item.color}`}>
+                  {item.value === undefined ? "—" : item.value.toLocaleString("en-US")}
+                </p>
+              </div>
+            ))}
+          </div>
+          <p className="mt-2 font-inter text-xs text-[#6F6C70]">
+            Counts cover all users and do not change with the search or filter below.
+            {stats && stats.other > 0 ? ` ${stats.other.toLocaleString("en-US")} user(s) have no Admin or Guest Teacher role.` : ""}
+          </p>
+          {statsFailed && (
+            <p role="alert" className="mt-1 font-inter text-xs text-[#E53E3E]">
+              User statistics could not be loaded{stats ? "; the figures shown may be out of date" : ""}.
+            </p>
+          )}
+        </section>
+
         {/* Table card */}
         <div className="bg-white rounded-lg overflow-hidden">
-          {/* Search bar */}
+          {/* Search + filters */}
           <div className="px-4 py-4 border-b border-[#E5E7EB]">
-            <div className="flex items-center gap-2.5 w-full max-w-[540px] px-3 sm:px-4 py-2 sm:py-2.5 rounded-lg border border-[#E5E7EB] bg-white">
-              <SearchIcon />
-              <input
-                type="text"
-                placeholder="Search"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                className="flex-1 bg-transparent outline-none font-inter font-medium text-sm sm:text-[15px] text-[#323152] placeholder:text-[#323152] placeholder:opacity-50 leading-[150%]"
-              />
+            <div className="flex flex-wrap sm:flex-nowrap items-start gap-2 sm:gap-3">
+              <div className="flex items-center gap-2.5 w-full min-w-0 max-w-[540px] h-10 sm:h-11 px-3 sm:px-4 rounded-lg border border-[#E5E7EB] bg-white">
+                <SearchIcon />
+                <input
+                  type="text"
+                  placeholder="Search"
+                  value={search}
+                  aria-label="Search users"
+                  onChange={(e) => setSearch(e.target.value)}
+                  className="flex-1 min-w-0 bg-transparent outline-none font-inter font-medium text-sm sm:text-[15px] text-[#323152] placeholder:text-[#323152] placeholder:opacity-50 leading-[150%]"
+                />
+              </div>
+              <div className="relative flex-1 sm:flex-none">
+                <select
+                  value={roleFilter}
+                  aria-label="Filter by role"
+                  onChange={(e) => {
+                    setRoleFilter(e.target.value as RoleFilter);
+                    setCurrentPage(1);
+                  }}
+                  className="w-full appearance-none pl-9 sm:pl-10 pr-7 sm:pr-8 h-10 sm:h-11 rounded-[10px] border border-[rgba(178,178,178,0.20)] bg-[#FAFCFF] font-inter text-xs sm:text-sm text-transparent [&_option]:text-[#121212] [&_optgroup]:text-[#121212] cursor-pointer outline-none"
+                >
+                  <option value="All">All</option>
+                  {ROLE_OPTIONS.map((r) => (
+                    <option key={r.value} value={r.value}>{r.label}</option>
+                  ))}
+                </select>
+                <FilterValueLabel name="Role" label={roleFilter === "All" ? "All" : ROLE_OPTIONS.find((r) => r.value === roleFilter)?.label ?? roleFilter} labels={["All", ...ROLE_OPTIONS.map((r) => r.label)]} />
+                <span className="pointer-events-none absolute left-2.5 sm:left-3 top-1/2 -translate-y-1/2"><RoleFilterIcon /></span>
+                <span className="pointer-events-none absolute right-2.5 sm:right-3 top-1/2 -translate-y-1/2"><ChevronDownIcon /></span>
+              </div>
+              {/* Next to the search box; always rendered (hidden when no filter is active) so nothing shifts. */}
+              <button
+                type="button"
+                onClick={clearFilters}
+                className={`items-center justify-center gap-1.5 shrink-0 px-3 h-10 sm:h-11 rounded-[10px] border border-[#BFD9FB] bg-[#EFF6FF] font-inter font-medium text-xs sm:text-sm text-[#0171F9] whitespace-nowrap cursor-pointer outline-none hover:bg-[#DFEEFF] focus-visible:ring-2 focus-visible:ring-[#0171F9] ${filtersActive ? "inline-flex" : "hidden sm:inline-flex sm:invisible"}`}
+                disabled={!filtersActive}
+                tabIndex={filtersActive ? 0 : -1}
+                aria-hidden={!filtersActive}
+              >
+                <span aria-hidden="true">×</span>
+                Clear filters
+              </button>
             </div>
           </div>
 
@@ -326,11 +454,12 @@ const [currentPage, setCurrentPage] = useState(1);
               </thead>
               <tbody>
                 {isLoading && (
-                  <tr>
-                    <td colSpan={4} className="px-4 sm:px-5 py-8 sm:py-10 text-center font-inter text-xs sm:text-sm text-[#6F6C70]">
-                      Loading users...
-                    </td>
-                  </tr>
+                  <>
+                    <tr className="sr-only">
+                      <td colSpan={4} role="status">Loading users...</td>
+                    </tr>
+                    <SkeletonTableRows columns={4} rows={8} />
+                  </>
                 )}
 
                 {error && !isLoading && (
@@ -426,45 +555,16 @@ const [currentPage, setCurrentPage] = useState(1);
               </tbody>
             </table>
           </div>
-		  {/* Pagination */}
+	          {/* Pagination */}
           {!isLoading && !error && (
-            <div className="flex items-center justify-between px-4 sm:px-5 py-4 border-t border-[#E5E7EB]">
-              <div className="font-inter font-normal text-xs sm:text-sm text-[#6F6C70]">
-                Showing {(currentPage - 1) * 10 + 1} to {Math.min(currentPage * 10, totalUsers)} of {totalUsers} users
-              </div>
-              <div className="flex items-center gap-1 sm:gap-2 order-1 sm:order-2">
-                <button
-                  onClick={() => setCurrentPage((prev) => Math.max(prev - 1, 1))}
-                  disabled={currentPage === 1 || isLoading}
-                  className="cursor-pointer w-8 sm:w-[38px] h-8 sm:h-[38px] flex items-center justify-center rounded-lg border border-[#E5E7EB] bg-white disabled:opacity-40 hover:bg-gray-50 transition-colors  disabled:cursor-not-allowed whitespace-nowrap"
-                >
-                  <ChevronLeftIcon />
-                </button>
-               
-                  {Array.from({ length: totalPages }, (_, i) => i + 1).map((page) => (
-                    <button
-                      key={page}
-                      onClick={() => setCurrentPage(page)}
-                      disabled={isLoading}
-                      className={`cursor-pointer w-8 sm:w-[38px] h-8 sm:h-[38px] flex items-center justify-center rounded-lg font-inter text-[13px] sm:text-[15px] transition-colors ${
-                        currentPage === page
-                          ? "bg-[#0171F9] text-white font-semibold"
-                      : "border border-[#E5E7EB] bg-white text-[#323152] font-medium hover:bg-gray-50"
-                      }`}
-                    >
-                      {page}
-                    </button>
-                  ))}
-                
-                <button
-                  onClick={() => setCurrentPage((prev) => Math.min(prev + 1, totalPages))}
-                  disabled={currentPage === totalPages || isLoading}
-                  className="cursor-pointer w-8 sm:w-[38px] h-8 sm:h-[38px] flex items-center justify-center rounded-lg border border-[#E5E7EB] bg-white disabled:opacity-40 hover:bg-gray-50 transition-colors  disabled:cursor-not-allowed whitespace-nowrap"
-                >
-                   <ChevronRightIcon />
-                </button>
-              </div>
-            </div>
+            <Pagination
+              page={currentPage}
+              pageSize={USERS_PER_PAGE}
+              total={totalUsers}
+              onPageChange={setCurrentPage}
+              label="Users pagination"
+              disabled={isLoading}
+            />
           )}
         </div>
       </main>

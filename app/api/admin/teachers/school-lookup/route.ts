@@ -21,7 +21,7 @@ export async function GET(req: NextRequest) {
 
     const { data, error } = await supabase
       .from("schools")
-      .select("id, school_name, city, state")
+      .select("id, school_name, city, state, zipcode")
       .ilike("school_name", likeContains(term))
       .order("school_name", { ascending: true })
       .order("id", { ascending: true })

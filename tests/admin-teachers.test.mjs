@@ -142,7 +142,14 @@ test("page: URL state, confirmation, disabled-while-saving, accessible icon butt
   assert.ok(!/fetch\([^)]*DELETE/.test(page.split("confirmDelete")[0]), "no delete before confirmation");
   assert.match(page, /disabled=\{saving\}/);
   assert.match(page, /disabled=\{deleting\}/);
-  assert.ok(!/payload\.(city|state|zipcode)/.test(page), "edit form must not re-send location");
+  // The form edits location. Behaviour (name-only edit keeps it, etc.) is covered in
+  // admin-teachers-behaviour.test.mjs; here we pin the safeguards that make that safe:
+  // location is only sent once the stored values have loaded (a slow/failed load
+  // must never send blanks), and the inputs are locked until then.
+  assert.match(page, /fetch\(`\/api\/admin\/teachers\/\$\{teacher\.id\}`/); // loads stored values
+  assert.match(page, /if \(locLoaded\) \{\s*payload\.city = city\.trim\(\);\s*payload\.state = stateVal\.trim\(\);\s*payload\.zipcode = zipcode\.trim\(\);\s*\}/);
+  assert.match(page, /disabled=\{saving \|\| !locLoaded\}/);
+  assert.match(page, /useState\(mode === "add"\)/); // edit starts not-loaded
   assert.match(page, /\/api\/admin\/teachers\/school-lookup/);
   assert.match(page, /First|Pagination/);
 });

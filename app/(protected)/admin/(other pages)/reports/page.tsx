@@ -1,12 +1,21 @@
 "use client";
 
 import ViewReport from "@/app/components/ViewReport";
+import { ReportsListSkeleton } from "@/app/components/AdminSkeletons";
 import { formatDate, getSentiment } from "@/lib/function";
 import Pagination, { PaginationControls } from "@/app/components/Pagination";
+import { StatusFilterIcon, TypeFilterIcon, FilterValueLabel } from "@/app/components/FilterIcons";
 import { clampPage, DEFAULT_PAGE_SIZE } from "@/lib/pagination";
 import { RatingBar, ScoreCircle, StarRating } from "@/lib/icons";
 import { Report, Sentiment } from "@/lib/types";
 import { FEEDBACK_ONLY_LABEL, FEEDBACK_ONLY_STATUS_LABEL } from "@/lib/feedbackOnly";
+import { getRatingGroups, ratingUpdateState } from "@/lib/reviewQuestions";
+import {
+  isLegacyPublishingPaused,
+  isLegacyReportBlocked,
+  LEGACY_APPROVAL_PAUSED_TOOLTIP,
+  LEGACY_PUBLISHING_PAUSED_LABEL,
+} from "@/lib/legacyReportGate";
 import { useState, useEffect, useRef, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import toast from "react-hot-toast";
@@ -31,11 +40,6 @@ const SentimentIcon = () => (
   </svg>
 );
 
-const FilterIcon = () => (
-  <svg width="13" height="14" viewBox="0 0 13 14" fill="none">
-    <path d="M12.3693 1.59682C12.3693 1.1779 12.3693 0.968438 12.287 0.80835C12.2155 0.667711 12.1013 0.553289 11.9609 0.481442C11.8008 0.399902 11.5913 0.399902 11.1724 0.399902H1.59706C1.17814 0.399902 0.968682 0.399902 0.808594 0.481442C0.667842 0.553162 0.553406 0.667598 0.481687 0.80835C0.400147 0.968438 0.400146 1.1779 0.400146 1.59682V2.14815C0.400146 2.33143 0.400146 2.42269 0.421092 2.50872C0.43941 2.58531 0.469706 2.65852 0.510861 2.72566C0.556494 2.80047 0.621576 2.86555 0.750245 2.99497L4.53774 6.78171C4.66716 6.91113 4.73224 6.97621 4.77787 7.05102C4.81926 7.11884 4.84919 7.19116 4.86764 7.26796C4.88858 7.35324 4.88858 7.44376 4.88858 7.62255V11.1804C4.88858 11.8215 4.88858 12.1424 5.02324 12.3354C5.08166 12.4189 5.15651 12.4895 5.24321 12.5431C5.32992 12.5966 5.42663 12.6318 5.52744 12.6466C5.76009 12.681 6.04735 12.5381 6.62037 12.2509L7.21883 11.9516C7.45971 11.832 7.5794 11.7721 7.66693 11.6823C7.74457 11.6031 7.8036 11.5075 7.83973 11.4026C7.88088 11.2844 7.88088 11.1497 7.88088 10.8812V7.62853C7.88088 7.44525 7.88088 7.35399 7.90182 7.26796C7.92014 7.19137 7.95044 7.11816 7.99159 7.05102C8.03648 6.97621 8.10156 6.91188 8.22873 6.78471L8.23172 6.78171L12.0192 2.99497C12.1479 2.86555 12.2122 2.80047 12.2586 2.72566C12.3 2.65784 12.3299 2.58552 12.3484 2.50872C12.3693 2.42419 12.3693 2.33292 12.3693 2.15413V1.59682Z" stroke="#191919" strokeWidth="0.8" strokeLinecap="round" strokeLinejoin="round" />
-  </svg>
-);
 
 const ChevronDownIcon = () => (
   <svg width="9" height="6" viewBox="0 0 9 6" fill="none">
@@ -60,6 +64,7 @@ const CloseIcon = () => (
 function ReportsPageContent() {
   const [paginated, setPaginated] = useState<Report[]>([]);
   const [initialLoading, setInitialLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // `search` is what the box shows; `appliedSearch` is what the list queries
   // (updated after typing pauses).
@@ -76,7 +81,19 @@ function ReportsPageContent() {
   const [currentPage, setCurrentPage] = useState(1);
   const [selectedReport, setSelectedReport] = useState<Report | null>(null);
   const [total, setTotal] = useState(0);
-  const [loadingAction, setLoadingAction] = useState<string | null>(null);
+  // Every in-flight approve/reject, keyed "approve-<id>" / "reject-<id>". A Set
+  // (not one string) so several rows can be processed at once without one
+  // request's completion clearing another's spinner or re-enabling its button.
+  const [busyActions, setBusyActions] = useState<Set<string>>(() => new Set());
+  const isBusy = (key: string) => busyActions.has(key);
+  const startAction = (key: string) =>
+    setBusyActions((prev) => new Set(prev).add(key));
+  const endAction = (key: string) =>
+    setBusyActions((prev) => {
+      const next = new Set(prev);
+      next.delete(key);
+      return next;
+    });
   const [itemsPerPage, setItemsPerPage] = useState(DEFAULT_PAGE_SIZE);
 
   const ReportDetails = () => {
@@ -114,6 +131,33 @@ function ReportsPageContent() {
         0
       ) / ratingItems.length;
 
+    // Feature 2.3: new-format reports show the two rating sections.
+    const ratingGroups = getRatingGroups(selectedReport as any);
+    if (ratingGroups) {
+      const sections = [
+        { title: "Teacher Rating", average: ratingGroups.teacherAverage ?? 0, items: ratingGroups.teacher },
+        { title: "School Rating", average: ratingGroups.schoolAverage ?? 0, items: ratingGroups.school },
+      ];
+      return (
+        <>
+          {sections.map((section) => (
+            <div key={section.title} className="px-7 py-6 flex items-start gap-8">
+              <div className="flex flex-col items-center gap-3 flex-shrink-0">
+                <ScoreCircle score={section.average} />
+                <StarRating count={section.average} />
+                <span className="font-outfit text-xs text-[#6B7280] -mt-1">{section.title}</span>
+              </div>
+              <div className="flex flex-col gap-[10px] flex-1">
+                {section.items.map((item) => (
+                  <RatingBar key={item.label} label={item.label} value={item.value} max={5} />
+                ))}
+              </div>
+            </div>
+          ))}
+        </>
+      );
+    }
+
     return (
       <>
         <div className="px-7 py-6 flex items-start gap-8">
@@ -138,25 +182,41 @@ function ReportsPageContent() {
 
   const handleApproveReport = async (reportId: number, e: React.MouseEvent) => {
     e.stopPropagation();
-    setLoadingAction(`approve-${reportId}`);
+    const key = `approve-${reportId}`;
+    if (isBusy(key)) return;
+    startAction(key);
     try {
       const response = await fetch(`/api/reports/${reportId}/approve`, { method: "POST" });
-      if (!response.ok) throw new Error("Failed to approve report");
+      // The server explains refusals (for example a paused older-format
+      // report). "AGGREGATION_PENDING" means the report WAS approved and
+      // published and only its rating counts will be retried automatically.
+      const data = response.ok ? null : await response.json().catch(() => null);
+      if (!response.ok && data?.error !== "AGGREGATION_PENDING") {
+        throw new Error(data?.message || "Failed to approve report");
+      }
       setPaginated((prev) =>
         prev.map((r: any) => (r.id === reportId ? { ...r, status: 2 } : r))
       );
+      if (data?.error === "AGGREGATION_PENDING") {
+        toast(data.message, { duration: 7000 });
+      } else {
+        toast.success("Report request Approved!");
+      }
     } catch (err) {
       console.error("Error approving report:", err);
+      toast.error(err instanceof Error ? err.message : "Failed to approve report");
     } finally {
-      toast.success("Report request Approved!");
-      setLoadingAction(null);
-      setSelectedReport(null);
+      endAction(key);
+      // Close the side panel only if it is still showing the report just handled.
+      setSelectedReport((cur) => (cur && String(cur.id) === String(reportId) ? null : cur));
     }
   };
 
   const handleRejectReport = async (reportId: number, e: React.MouseEvent) => {
     e.stopPropagation();
-    setLoadingAction(`reject-${reportId}`);
+    const key = `reject-${reportId}`;
+    if (isBusy(key)) return;
+    startAction(key);
     try {
       const response = await fetch(`/api/reports/${reportId}/reject`, { method: "POST" });
       if (!response.ok) throw new Error("Failed to reject report");
@@ -167,8 +227,9 @@ function ReportsPageContent() {
       console.error("Error rejecting report:", err);
     } finally {
       toast.error("Report request Rejected!");
-      setLoadingAction(null);
-      setSelectedReport(null);
+      endAction(key);
+      // Close the side panel only if it is still showing the report just handled.
+      setSelectedReport((cur) => (cur && String(cur.id) === String(reportId) ? null : cur));
     }
   };
 
@@ -178,6 +239,7 @@ function ReportsPageContent() {
     const controller = new AbortController();
 
     const fetchReports = async () => {
+      setRefreshing(true);
       try {
         const params = new URLSearchParams({
           page: currentPage.toString(),
@@ -211,7 +273,10 @@ function ReportsPageContent() {
         console.error("Error fetching reports:", err);
         setError(err instanceof Error ? err.message : "Failed to fetch reports");
       }
-      if (!controller.signal.aborted) setInitialLoading(false);
+      if (!controller.signal.aborted) {
+        setInitialLoading(false);
+        setRefreshing(false);
+      }
     };
 
     fetchReports();
@@ -241,15 +306,21 @@ function ReportsPageContent() {
   const handleStatusChange = (val: "All" | any) => { setStatusFilter(val); setCurrentPage(1); };
   const handleTypeChange = (val: "All" | "report" | "feedback") => { setTypeFilter(val); setCurrentPage(1); };
 
+  const filtersActive = Boolean(
+    search.trim() || appliedSearch || sentimentFilter !== "All" || statusFilter !== "All" || typeFilter !== "All"
+  );
+  const clearFilters = () => {
+    if (searchTimer.current) clearTimeout(searchTimer.current);
+    setSearch("");
+    setAppliedSearch("");
+    setSentimentFilter("All");
+    setStatusFilter("All");
+    setTypeFilter("All");
+    setCurrentPage(1);
+  };
+
   if (initialLoading) {
-    return (
-      <main className="flex-1 overflow-y-auto p-6 lg:p-8 relative flex items-center justify-center">
-        <div className="flex flex-col items-center gap-4">
-          <div className="w-12 h-12 border-4 border-[#E5E7EB] border-t-[#0171F9] rounded-full animate-spin" />
-          <p className="font-inter text-[#6B7280]">Loading reports...</p>
-        </div>
-      </main>
-    );
+    return <ReportsListSkeleton />;
   }
 
 
@@ -272,16 +343,30 @@ function ReportsPageContent() {
       <div className="bg-white rounded-lg overflow-hidden">
         {/* Search + Filters */}
         <div className="px-4 pt-4 pb-0 flex flex-col gap-3 sm:gap-4">
-          <div className="w-full max-w-[540px]">
-            <div className="flex items-center gap-2 sm:gap-2.5 h-10 sm:h-11 px-3 sm:px-4 rounded-[14px] border border-[#EBEBF0] bg-[#FBFBFC]">
-              <span className="opacity-70 flex-shrink-0"><SearchIcon /></span>
-              <input
-                type="text" placeholder="Search by School, Teacher, Submitted by name" value={search}
-                onChange={(e) => handleSearchChange(e.target.value)}
-                aria-label="Search reports"
-                className="flex-1 bg-transparent outline-none font-inter font-medium text-sm sm:text-[15px] text-[#323152] placeholder:text-[#323152] placeholder:opacity-50 leading-[150%]"
-              />
+          <div className="flex items-start gap-2 sm:gap-3">
+            <div className="w-full min-w-0 max-w-[540px]">
+              <div className="flex items-center gap-2 sm:gap-2.5 h-10 sm:h-11 px-3 sm:px-4 rounded-[14px] border border-[#EBEBF0] bg-[#FBFBFC]">
+                <span className="opacity-70 flex-shrink-0"><SearchIcon /></span>
+                <input
+                  type="text" placeholder="Search by School, Teacher, Submitted by name" value={search}
+                  onChange={(e) => handleSearchChange(e.target.value)}
+                  aria-label="Search reports"
+                  className="flex-1 bg-transparent outline-none font-inter font-medium text-sm sm:text-[15px] text-[#323152] placeholder:text-[#323152] placeholder:opacity-50 leading-[150%]"
+                />
+              </div>
             </div>
+            {/* Next to the search box; always rendered (hidden when no filter is active) so nothing shifts. */}
+            <button
+              type="button"
+              onClick={clearFilters}
+              className={`items-center justify-center gap-1.5 shrink-0 px-3 h-10 sm:h-11 rounded-[10px] border border-[#BFD9FB] bg-[#EFF6FF] font-inter font-medium text-xs sm:text-sm text-[#0171F9] whitespace-nowrap cursor-pointer outline-none hover:bg-[#DFEEFF] focus-visible:ring-2 focus-visible:ring-[#0171F9] ${filtersActive ? "inline-flex" : "hidden sm:inline-flex sm:invisible"}`}
+              disabled={!filtersActive}
+              tabIndex={filtersActive ? 0 : -1}
+              aria-hidden={!filtersActive}
+            >
+              <span aria-hidden="true">×</span>
+              Clear filters
+            </button>
           </div>
 
           <div className="flex flex-row items-stretch sm:items-center gap-2 sm:gap-3 pb-3 sm:pb-4">
@@ -289,13 +374,14 @@ function ReportsPageContent() {
               <select
                 value={sentimentFilter}
                 onChange={(e) => handleSentimentChange(e.target.value as "All" | Sentiment)}
-                className="w-full appearance-none pl-9 sm:pl-10 pr-7 sm:pr-8 py-2.5 sm:py-[11px] rounded-[10px] border border-[rgba(178,178,178,0.20)] bg-[#FAFCFF] font-inter text-xs sm:text-sm text-[#121212] opacity-80 cursor-pointer outline-none"
+                className="w-full appearance-none pl-9 sm:pl-10 pr-7 sm:pr-8 h-10 sm:h-11 rounded-[10px] border border-[rgba(178,178,178,0.20)] bg-[#FAFCFF] font-inter text-xs sm:text-sm text-transparent [&_option]:text-[#121212] [&_optgroup]:text-[#121212] cursor-pointer outline-none"
               >
-                <option value="All">Sentiment: All</option>
-                <option value="Positive">Sentiment: Positive</option>
-                <option value="Negative">Sentiment: Negative</option>
-                <option value="Neutral">Sentiment: Neutral</option>
+                <option value="All">All</option>
+                <option value="Positive">Positive</option>
+                <option value="Negative">Negative</option>
+                <option value="Neutral">Neutral</option>
               </select>
+              <FilterValueLabel name="Sentiment" label={sentimentFilter} labels={["All","Positive","Negative","Neutral"]} />
               <span className="pointer-events-none absolute left-2.5 sm:left-3 top-1/2 -translate-y-1/2"><SentimentIcon /></span>
               <span className="pointer-events-none absolute right-2.5 sm:right-3 top-1/2 -translate-y-1/2"><ChevronDownIcon /></span>
             </div>
@@ -304,14 +390,15 @@ function ReportsPageContent() {
               <select
                 value={statusFilter}
                 onChange={(e) => handleStatusChange(e.target.value)}
-                className="w-full appearance-none pl-9 sm:pl-10 pr-7 sm:pr-8 py-2.5 sm:py-[11px] rounded-[10px] border border-[rgba(178,178,178,0.20)] bg-[#FAFCFF] font-inter text-xs sm:text-sm text-[#121212] opacity-80 cursor-pointer outline-none"
+                className="w-full appearance-none pl-9 sm:pl-10 pr-7 sm:pr-8 h-10 sm:h-11 rounded-[10px] border border-[rgba(178,178,178,0.20)] bg-[#FAFCFF] font-inter text-xs sm:text-sm text-transparent [&_option]:text-[#121212] [&_optgroup]:text-[#121212] cursor-pointer outline-none"
               >
-                <option value="All">Status: All</option>
-                <option value="Pending">Status: Pending</option>
-                <option value="Approved">Status: Approved</option>
-                <option value="Rejected">Status: Rejected</option>
+                <option value="All">All</option>
+                <option value="Pending">Pending</option>
+                <option value="Approved">Approved</option>
+                <option value="Rejected">Rejected</option>
               </select>
-              <span className="pointer-events-none absolute left-2.5 sm:left-3 top-1/2 -translate-y-1/2"><FilterIcon /></span>
+              <FilterValueLabel name="Status" label={statusFilter} labels={["All","Pending","Approved","Rejected"]} />
+              <span className="pointer-events-none absolute left-2.5 sm:left-3 top-1/2 -translate-y-1/2"><StatusFilterIcon /></span>
               <span className="pointer-events-none absolute right-2.5 sm:right-3 top-1/2 -translate-y-1/2"><ChevronDownIcon /></span>
             </div>
 
@@ -320,13 +407,14 @@ function ReportsPageContent() {
                 value={typeFilter}
                 onChange={(e) => handleTypeChange(e.target.value as "All" | "report" | "feedback")}
                 aria-label="Report type"
-                className="w-full appearance-none pl-9 sm:pl-10 pr-7 sm:pr-8 py-2.5 sm:py-[11px] rounded-[10px] border border-[rgba(178,178,178,0.20)] bg-[#FAFCFF] font-inter text-xs sm:text-sm text-[#121212] opacity-80 cursor-pointer outline-none"
+                className="w-full appearance-none pl-9 sm:pl-10 pr-7 sm:pr-8 h-10 sm:h-11 rounded-[10px] border border-[rgba(178,178,178,0.20)] bg-[#FAFCFF] font-inter text-xs sm:text-sm text-transparent [&_option]:text-[#121212] [&_optgroup]:text-[#121212] cursor-pointer outline-none"
               >
-                <option value="All">Type: All</option>
-                <option value="report">Type: Job ID reports</option>
-                <option value="feedback">Type: Feedback only</option>
+                <option value="All">All</option>
+                <option value="report">Job ID reports</option>
+                <option value="feedback">Feedback only</option>
               </select>
-              <span className="pointer-events-none absolute left-2.5 sm:left-3 top-1/2 -translate-y-1/2"><FilterIcon /></span>
+              <FilterValueLabel name="Type" label={typeFilter === "report" ? "Job ID reports" : typeFilter === "feedback" ? "Feedback only" : "All"} labels={["All","Job ID reports","Feedback only"]} />
+              <span className="pointer-events-none absolute left-2.5 sm:left-3 top-1/2 -translate-y-1/2"><TypeFilterIcon /></span>
               <span className="pointer-events-none absolute right-2.5 sm:right-3 top-1/2 -translate-y-1/2"><ChevronDownIcon /></span>
             </div>
             <div className="w-full sm:w-auto sm:ml-auto">
@@ -342,7 +430,7 @@ function ReportsPageContent() {
         </div>
 
         {/* Table */}
-        <div className="overflow-x-auto">
+        <div className={`overflow-x-auto transition-opacity ${refreshing ? "opacity-60" : ""}`} aria-busy={refreshing}>
           <table className="w-full min-w-max">
             <thead>
               <tr className="border-y border-[#E5E7EB] bg-white">
@@ -403,7 +491,7 @@ function ReportsPageContent() {
                       </td>
                       <td className="px-2 sm:px-4 lg:px-5 py-2.5 sm:py-[17.5px] whitespace-nowrap">
                         <span className="inline-flex items-center px-1.5 sm:px-3 py-0.5 sm:py-1 rounded-md border border-[#EFF0F2] bg-[#F6F6F6] font-inter font-normal text-[12px] sm:text-sm text-[#030711]">
-                          {report.feedback_only ? FEEDBACK_ONLY_STATUS_LABEL : report.status == 1 ? "Pending" : report.status == 2 ? "Approved" : "Rejected"}
+                          {report.feedback_only ? FEEDBACK_ONLY_STATUS_LABEL : report.status == 1 ? "Pending" : report.status == 2 ? (isLegacyPublishingPaused(report) ? LEGACY_PUBLISHING_PAUSED_LABEL : ratingUpdateState(report as any) === "none" ? "Approved" : "Approved · Rating update needed") : "Rejected"}
                         </span>
                       </td>
                       <td className="px-2 sm:px-4 lg:px-5 py-2.5 sm:py-[17.5px] whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
@@ -412,11 +500,12 @@ function ReportsPageContent() {
                             <>
                               <button
                                 onClick={(e) => handleApproveReport(report.id, e)}
-                                disabled={loadingAction === `approve-${report.id}`}
-                                className={`${loadingAction === `approve-${report.id}` ? "" : "cursor-pointer"} p-1 sm:p-2 rounded-md bg-[#D1FAE5] hover:opacity-80 disabled:opacity-60 transition-opacity flex items-center justify-center`}
+                                disabled={isBusy(`approve-${report.id}`) || isLegacyReportBlocked(report)}
+                              title={isLegacyReportBlocked(report) ? LEGACY_APPROVAL_PAUSED_TOOLTIP : undefined}
+                                className={`${isBusy(`approve-${report.id}`) ? "" : "cursor-pointer"} p-1 sm:p-2 rounded-md bg-[#D1FAE5] hover:opacity-80 disabled:opacity-60 transition-opacity flex items-center justify-center`}
                                 aria-label="Approve"
                               >
-                                {loadingAction === `approve-${report.id}` ? (
+                                {isBusy(`approve-${report.id}`) ? (
                                   <div className="w-4 h-4 border-2 border-[#32A85B] border-t-transparent rounded-full animate-spin" />
                                 ) : (
                                   <CheckIcon />
@@ -424,11 +513,11 @@ function ReportsPageContent() {
                               </button>
                               <button
                                 onClick={(e) => handleRejectReport(report.id, e)}
-                                disabled={loadingAction === `reject-${report.id}`}
-                                className={`${loadingAction === `reject-${report.id}` ? "" : "cursor-pointer"} p-1 sm:p-2 rounded-md bg-[#FEE2E2] hover:opacity-80 disabled:opacity-60 transition-opacity flex items-center justify-center`}
+                                disabled={isBusy(`reject-${report.id}`)}
+                                className={`${isBusy(`reject-${report.id}`) ? "" : "cursor-pointer"} p-1 sm:p-2 rounded-md bg-[#FEE2E2] hover:opacity-80 disabled:opacity-60 transition-opacity flex items-center justify-center`}
                                 aria-label="Reject"
                               >
-                                {loadingAction === `reject-${report.id}` ? (
+                                {isBusy(`reject-${report.id}`) ? (
                                   <div className="w-4 h-4 border-2 border-[#DD393D] border-t-transparent rounded-full animate-spin" />
                                 ) : (
                                   <CloseIcon />
@@ -475,11 +564,24 @@ function ReportsPageContent() {
         {selectedReport && 
             <ViewReport
               selectedReport={selectedReport}
-              loadingAction={loadingAction}
+              loadingAction={
+                selectedReport
+                  ? isBusy(`approve-${selectedReport.id}`)
+                    ? `approve-${selectedReport.id}`
+                    : isBusy(`reject-${selectedReport.id}`)
+                      ? `reject-${selectedReport.id}`
+                      : null
+                  : null
+              }
               setSelectedReport={setSelectedReport}
               handleApproveReport={handleApproveReport}
               handleRejectReport={handleRejectReport}
               ReportDetails={ReportDetails}
+              onRatingsCounted={(reportId, countedAt) =>
+                setPaginated((prev) =>
+                  prev.map((r) => (Number(r.id) === reportId ? { ...r, rating_aggregated_at: countedAt } : r))
+                )
+              }
             />
  
         }
@@ -491,7 +593,7 @@ function ReportsPageContent() {
 // useSearchParams (for ?type=feedback) needs a Suspense boundary.
 export default function ReportsPage() {
   return (
-    <Suspense fallback={null}>
+    <Suspense fallback={<ReportsListSkeleton />}>
       <ReportsPageContent />
     </Suspense>
   );

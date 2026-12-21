@@ -1,8 +1,10 @@
 "use client";
 
 import Pagination, { PaginationControls } from "@/app/components/Pagination";
+import { LocationFilterIcon, RiskFilterIcon, FilterValueLabel } from "@/app/components/FilterIcons";
 import { clampPage, parseRosterState, schoolHrefFromRoster, serializeRosterState, type RosterState } from "@/lib/pagination";
 import Link from "next/link";
+import { SchoolsListSkeleton } from "@/app/components/AdminSkeletons";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 
@@ -16,25 +18,8 @@ const SearchIcon = () => (
   </svg>
 );
 
-const SentimentIcon = () => (
-  <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-    <g clipPath="url(#clip0_smile)">
-      <path d="M9.53792 6C9.66836 6.20146 9.84979 6.3676 10.0652 6.48277C10.2805 6.59795 10.5227 6.65839 10.769 6.65839C11.0152 6.65839 11.2574 6.59795 11.4728 6.48277C11.6881 6.3676 11.8696 6.20146 12 6M6.46144 6C6.33097 6.20132 6.14956 6.36733 5.93426 6.48242C5.71897 6.59751 5.47687 6.65789 5.23072 6.65789C4.98457 6.65789 4.74247 6.59751 4.52718 6.48242C4.31188 6.36733 4.13047 6.20132 4 6M4.30752 9.62581C4.61131 10.3289 5.12406 10.9296 5.78115 11.352C6.43825 11.7745 7.21029 12 8 12C8.78971 12 9.56175 11.7745 10.2188 11.352C10.8759 10.9296 11.3887 10.3289 11.6925 9.62581" stroke="#191919" strokeWidth="0.8" strokeLinecap="round" strokeLinejoin="round" />
-      <path d="M8.00033 15.3337C12.0503 15.3337 15.3337 12.0503 15.3337 8.00033C15.3337 3.95033 12.0503 0.666992 8.00033 0.666992C3.95033 0.666992 0.666992 3.95033 0.666992 8.00033C0.666992 12.0503 3.95033 15.3337 8.00033 15.3337Z" stroke="#191919" strokeWidth="0.8" strokeLinecap="round" strokeLinejoin="round" />
-    </g>
-    <defs>
-      <clipPath id="clip0_smile"><rect width="16" height="16" fill="white" /></clipPath>
-    </defs>
-  </svg>
-);
 
 
-const LocationIcon = () => (
-  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#191919" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-    <path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21Z" />
-    <circle cx="12" cy="9.5" r="2.5" />
-  </svg>
-);
 
 const ChevronDownIcon = () => (
   <svg width="9" height="6" viewBox="0 0 9 6" fill="none">
@@ -186,19 +171,20 @@ function SchoolsPageContent() {
   }, [currentPage, pageSize, search, locationFilter, riskFilter]);
 
   if (initialLoading) {
-    return (
-      <main className="flex-1 overflow-y-auto p-6 lg:p-8 relative flex items-center justify-center">
-        <div className="flex flex-col items-center gap-4">
-          <div className="w-12 h-12 border-4 border-[#E5E7EB] border-t-[#0171F9] rounded-full animate-spin" />
-          <p className="font-inter text-[#6B7280]">Loading schools...</p>
-        </div>
-      </main>
-    );
+    return <SchoolsListSkeleton />;
   }
 
   // Changing a filter or the page size resets to page 1 (same rule on all
   // three lists), since the old page number may not exist any more.
   const handleFilterChange = (patch: Partial<RosterState>) => updateState({ ...patch, page: 1 });
+
+  // Search, state and risk back to their defaults (the URL holds the state).
+  const filtersActive = Boolean(search || searchInput.trim() || locationFilter !== "All" || riskFilter !== "All");
+  const clearFilters = () => {
+    setSearchInput("");
+    pushedSearch.current = "";
+    router.replace(pathname, { scroll: false });
+  };
 
   return (
     <main className="flex-1 overflow-y-auto p-6 lg:p-8">
@@ -231,18 +217,32 @@ function SchoolsPageContent() {
         {/* Search + Filters */}
         <div className="px-4 pt-4 pb-0 flex flex-col gap-3 sm:gap-4">
           {/* Search */}
-          <div className="w-full max-w-[540px] ">
-            <div className="flex items-center gap-2  sm:gap-2.5 h-10 sm:h-11 px-3 sm:px-4 rounded-[14px] border border-[#EBEBF0] bg-[#FBFBFC]">
-              <span className="opacity-70 flex-shrink-0"><SearchIcon /></span>
-              <input
-                type="text"
-                placeholder="Search by School name and Location"
-                value={searchInput}
-                aria-label="Search schools"
-                onChange={(e) => setSearchInput(e.target.value)}
-                className="flex-1 bg-transparent outline-none font-inter font-medium text-sm sm:text-[15px] text-[#323152] placeholder:text-[#323152] placeholder:opacity-50 leading-[150%]"
-              />
+          <div className="flex items-start gap-2 sm:gap-3">
+            <div className="w-full min-w-0 max-w-[540px]">
+              <div className="flex items-center gap-2  sm:gap-2.5 h-10 sm:h-11 px-3 sm:px-4 rounded-[14px] border border-[#EBEBF0] bg-[#FBFBFC]">
+                <span className="opacity-70 flex-shrink-0"><SearchIcon /></span>
+                <input
+                  type="text"
+                  placeholder="Search by School name and Location"
+                  value={searchInput}
+                  aria-label="Search schools"
+                  onChange={(e) => setSearchInput(e.target.value)}
+                  className="flex-1 bg-transparent outline-none font-inter font-medium text-sm sm:text-[15px] text-[#323152] placeholder:text-[#323152] placeholder:opacity-50 leading-[150%]"
+                />
+              </div>
             </div>
+            {/* Next to the search box; always rendered (hidden when no filter is active) so nothing shifts. */}
+            <button
+              type="button"
+              onClick={clearFilters}
+              className={`items-center justify-center gap-1.5 shrink-0 px-3 h-10 sm:h-11 rounded-[10px] border border-[#BFD9FB] bg-[#EFF6FF] font-inter font-medium text-xs sm:text-sm text-[#0171F9] whitespace-nowrap cursor-pointer outline-none hover:bg-[#DFEEFF] focus-visible:ring-2 focus-visible:ring-[#0171F9] ${filtersActive ? "inline-flex" : "hidden sm:inline-flex sm:invisible"}`}
+              disabled={!filtersActive}
+              tabIndex={filtersActive ? 0 : -1}
+              aria-hidden={!filtersActive}
+            >
+              <span aria-hidden="true">×</span>
+              Clear filters
+            </button>
           </div>
 
           {/* Filter dropdowns */}
@@ -253,9 +253,9 @@ function SchoolsPageContent() {
                   value={locationFilter}
                   aria-label="Filter by state"
                   onChange={(e) => handleFilterChange({ state: e.target.value })}
-                  className="w-full appearance-none pl-9 sm:pl-10 pr-7 sm:pr-8 py-2.5 sm:py-[11px] rounded-[10px] border border-[rgba(178,178,178,0.20)] bg-[#FAFCFF] font-inter text-xs sm:text-sm text-[#121212] opacity-80 cursor-pointer outline-none"
+                  className="w-full appearance-none pl-9 sm:pl-10 pr-7 sm:pr-8 h-10 sm:h-11 rounded-[10px] border border-[rgba(178,178,178,0.20)] bg-[#FAFCFF] font-inter text-xs sm:text-sm text-transparent [&_option]:text-[#121212] [&_optgroup]:text-[#121212] cursor-pointer outline-none"
                 >
-                  <option value="All">State: All</option>
+                  <option value="All">All</option>
                   {[
                     { label: "United States", codes: US_STATES },
                     { label: "US Territories", codes: US_TERRITORIES },
@@ -264,13 +264,14 @@ function SchoolsPageContent() {
                     <optgroup key={group.label} label={group.label}>
                       {group.codes.map((abbr) => (
                         <option key={abbr} value={abbr}>
-                          State: {abbr}
+                          {abbr}
                         </option>
                       ))}
                     </optgroup>
                   ))}
                 </select>
-              <span className="pointer-events-none absolute left-2.5 sm:left-3 top-1/2 -translate-y-1/2"><LocationIcon /></span>
+              <FilterValueLabel name="State" label={locationFilter} labels={["All","XX"]} />
+              <span className="pointer-events-none absolute left-2.5 sm:left-3 top-1/2 -translate-y-1/2"><LocationFilterIcon /></span>
               <span className="pointer-events-none absolute right-2.5 sm:right-3 top-1/2 -translate-y-1/2"><ChevronDownIcon /></span>
             </div>
 
@@ -280,14 +281,15 @@ function SchoolsPageContent() {
                 value={riskFilter}
                 aria-label="Filter by risk"
                 onChange={(e) => handleFilterChange({ risk: e.target.value as RosterState["risk"] })}
-                className="w-full appearance-none pl-9 sm:pl-10 pr-7 sm:pr-8 py-2.5 sm:py-[11px] rounded-[10px] border border-[rgba(178,178,178,0.20)] bg-[#FAFCFF] font-inter text-xs sm:text-sm text-[#121212] opacity-80 cursor-pointer outline-none"
+                className="w-full appearance-none pl-9 sm:pl-10 pr-7 sm:pr-8 h-10 sm:h-11 rounded-[10px] border border-[rgba(178,178,178,0.20)] bg-[#FAFCFF] font-inter text-xs sm:text-sm text-transparent [&_option]:text-[#121212] [&_optgroup]:text-[#121212] cursor-pointer outline-none"
               >
-                <option value="All">Risk: All</option>
-                <option value="High">Risk: High</option>
-                <option value="Medium">Risk: Medium</option>
-                <option value="Low">Risk: Low</option>
+                <option value="All">All</option>
+                <option value="High">High</option>
+                <option value="Medium">Medium</option>
+                <option value="Low">Low</option>
               </select>
-              <span className="pointer-events-none absolute left-2.5 sm:left-3 top-1/2 -translate-y-1/2"><SentimentIcon /></span>
+              <FilterValueLabel name="Risk" label={riskFilter} labels={["All","High","Medium","Low"]} />
+              <span className="pointer-events-none absolute left-2.5 sm:left-3 top-1/2 -translate-y-1/2"><RiskFilterIcon /></span>
               <span className="pointer-events-none absolute right-2.5 sm:right-3 top-1/2 -translate-y-1/2"><ChevronDownIcon /></span>
             </div>
 
@@ -296,11 +298,11 @@ function SchoolsPageContent() {
               <select
                 value={statusFilter}
                 onChange={(e) => handleFilterChange(setStatusFilter)(e.target.value as "All" | SchoolStatus)}
-                className="w-full appearance-none pl-9 sm:pl-10 pr-7 sm:pr-8 py-2.5 sm:py-[11px] rounded-[10px] border border-[rgba(178,178,178,0.20)] bg-[#FAFCFF] font-inter text-xs sm:text-sm text-[#121212] opacity-80 cursor-pointer outline-none"
+                className="w-full appearance-none pl-9 sm:pl-10 pr-7 sm:pr-8 h-10 sm:h-11 rounded-[10px] border border-[rgba(178,178,178,0.20)] bg-[#FAFCFF] font-inter text-xs sm:text-sm text-transparent [&_option]:text-[#121212] [&_optgroup]:text-[#121212] cursor-pointer outline-none"
               >
-                <option value="All">Status: All</option>
-                <option value="Active">Status: Active</option>
-                <option value="Inactive">Status: Inactive</option>
+                <option value="All">All</option>
+                <option value="Active">Active</option>
+                <option value="Inactive">Inactive</option>
               </select>
               <span className="pointer-events-none absolute left-2.5 sm:left-3 top-1/2 -translate-y-1/2"><FilterIcon /></span>
               <span className="pointer-events-none absolute right-2.5 sm:right-3 top-1/2 -translate-y-1/2"><ChevronDownIcon /></span>
@@ -416,7 +418,7 @@ function SchoolsPageContent() {
 // useSearchParams needs a Suspense boundary.
 export default function SchoolsPage() {
   return (
-    <Suspense fallback={null}>
+    <Suspense fallback={<SchoolsListSkeleton />}>
       <SchoolsPageContent />
     </Suspense>
   );

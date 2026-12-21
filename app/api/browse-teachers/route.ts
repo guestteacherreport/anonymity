@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
+import { applyNameSearch, tokenPatterns } from "@/lib/browseList";
 
 export async function GET(req: NextRequest) {
   try {
@@ -22,7 +23,7 @@ export async function GET(req: NextRequest) {
         parseInt(searchParams.get("limit") || "10", 10),
         1
       ),
-      50
+      100
     );
 
     const risk = searchParams.get("risk");
@@ -37,11 +38,19 @@ export async function GET(req: NextRequest) {
 
     let schoolIds: string[] = [];
 
-    if (searchBySchool) {
-      const { data: schools } = await supabase
-        .from("schools")
-        .select("id")
-        .ilike("school_name", `%${searchBySchool}%`);
+    // Name search is word-based (see lib/browseList.ts): every word must be
+    // present, in any order, ignoring commas, periods and middle initials, so
+    // "Mary Galindo" finds the stored name "Galindo, Mary". A term with no
+    // letters or digits is no search at all.
+    const hasTeacherSearch = tokenPatterns(searchByTeacher).length > 0;
+    const hasSchoolSearch = tokenPatterns(searchBySchool).length > 0;
+
+    if (hasSchoolSearch) {
+      const { data: schools } = await applyNameSearch(
+        supabase.from("schools").select("id"),
+        "school_name",
+        searchBySchool
+      );
 
       schoolIds = schools?.map(s => s.id) || [];
     }
@@ -59,14 +68,11 @@ export async function GET(req: NextRequest) {
         ascending: true,
       });
 
-    if (searchByTeacher) {
-      query = query.ilike(
-        "name",
-        `%${searchByTeacher}%`
-      );
+    if (hasTeacherSearch) {
+      query = applyNameSearch(query, "name", searchByTeacher);
     }
 
-    if (searchBySchool && schoolIds.length === 0) {
+    if (hasSchoolSearch && schoolIds.length === 0) {
       return NextResponse.json({
         success: true,
         schoolIds,
@@ -80,7 +86,7 @@ export async function GET(req: NextRequest) {
       });
     }
 
-    if (searchBySchool && schoolIds.length > 0) {
+    if (hasSchoolSearch && schoolIds.length > 0) {
       query = query.in("school_id", schoolIds);
     }
 
@@ -106,7 +112,7 @@ export async function GET(req: NextRequest) {
 
       const minRating = Math.min(...values);
 
-      query = query.gt("avg_rating", minRating);
+      query = query.gt("display_avg_rating", minRating);
     }
 
     if (state && state !== "All") {
@@ -121,7 +127,7 @@ export async function GET(req: NextRequest) {
     }
 
     query = query
-      .order("avg_rating", {
+      .order("display_avg_rating", {
         ascending: false,
       })
       .order("total_reports", {

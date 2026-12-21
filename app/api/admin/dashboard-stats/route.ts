@@ -57,82 +57,91 @@ export async function GET() {
       // Current month reports
       supabase
         .from("reports")
-        .select("*", { count: "exact", head: true })
+        .select("*", { count: "exact" })
         .eq("status",2)
         .eq("feedback_only", false)
         .gte("created_at", currentMonthStart.toISOString())
-        .lt("created_at", now.toISOString()),
+        .lt("created_at", now.toISOString())
+        .limit(0),
 
       // Last month reports
       supabase
         .from("reports")
-        .select("*", { count: "exact", head: true })
+        .select("*", { count: "exact" })
         .eq("status",2)
         .eq("feedback_only", false)
         .gte("created_at", lastMonthStart.toISOString())
-        .lt("created_at", currentMonthStart.toISOString()),
+        .lt("created_at", currentMonthStart.toISOString())
+        .limit(0),
 
       // This week reports
       supabase
         .from("reports")
-        .select("*", { count: "exact", head: true })
+        .select("*", { count: "exact" })
         .eq("status",2)
         .eq("feedback_only", false)
         .gte("created_at", thisWeekStart.toISOString())
-        .lt("created_at", now.toISOString()),
+        .lt("created_at", now.toISOString())
+        .limit(0),
 
       // Last week reports
       supabase
         .from("reports")
-        .select("*", { count: "exact", head: true })
+        .select("*", { count: "exact" })
         .eq("status",2)
         .eq("feedback_only", false)
         .gte("created_at", lastWeekStart.toISOString())
-        .lte("created_at", lastWeekEnd.toISOString()),
+        .lte("created_at", lastWeekEnd.toISOString())
+        .limit(0),
 
       // Total positive reports
       supabase
         .from("reports")
-        .select("*", { count: "exact", head: true })
+        .select("*", { count: "exact" })
         .eq("status",2)
         .eq("feedback_only", false)
-        .eq("AI_sentiment", "Positive"),
+        .eq("AI_sentiment", "Positive")
+        .limit(0),
 
       // Total neutral reports
       supabase
         .from("reports")
-        .select("*", { count: "exact", head: true })
+        .select("*", { count: "exact" })
         .eq("status",2)
         .eq("feedback_only", false)
-        .eq("AI_sentiment", "Neutral"),
+        .eq("AI_sentiment", "Neutral")
+        .limit(0),
 
       // Total negative reports
       supabase
         .from("reports")
-        .select("*", { count: "exact", head: true })
+        .select("*", { count: "exact" })
         .eq("status",2)
         .eq("feedback_only", false)
-        .eq("AI_sentiment", "Negative"),
+        .eq("AI_sentiment", "Negative")
+        .limit(0),
 
       // Current month negative reports
       supabase
         .from("reports")
-        .select("*", { count: "exact", head: true })
+        .select("*", { count: "exact" })
         .eq("AI_sentiment", "Negative")
         .eq("status",2)
         .eq("feedback_only", false)
         .gte("created_at", currentMonthStart.toISOString())
-        .lt("created_at", now.toISOString()),
+        .lt("created_at", now.toISOString())
+        .limit(0),
 
       // Last month negative reports
       supabase
         .from("reports")
-        .select("*", { count: "exact", head: true })
+        .select("*", { count: "exact" })
         .eq("AI_sentiment", "Negative")
         .eq("status",2)
         .eq("feedback_only", false)
         .gte("created_at", lastMonthStart.toISOString())
-        .lt("created_at", currentMonthStart.toISOString()),
+        .lt("created_at", currentMonthStart.toISOString())
+        .limit(0),
 
       supabase.rpc("get_unique_school_count_by_date", {
         start_date: currentMonthStart.toISOString(),

@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import Header from "@/app/components/Header";
 import Footer from "@/app/components/Footer";
 import PageLoader from "@/app/components/PageLoader";
+import { isCurrentRatingVersion, reviewDetailItems } from "@/lib/reviewQuestions";
 import { AvgRatings, formatDate } from "@/lib/function";
 import { ChatIcon, LocationIcon, SchoolIcon, TeacherIcon } from "@/lib/icons";
 import { ObjectType } from "@/lib/types";
@@ -35,11 +36,14 @@ interface Report {
   classroom_behavior: number;
   school_cleanliness: number;
   support_level: number;
+  rating_version?: number;
+  rating_teacher_average?: number | string | null;
+  rating_school_average?: number | string | null;
   schools: ObjectType;
   status: number;
   published_at: string | null;
   feedback_only?: boolean;
-  sentiments: "Positive" | "Negative" | "Neutral";
+  sentiments?: "Positive" | "Negative" | "Neutral" | null;
   body: string;
   tags: string[];
   returnToSchool: "Yes" | "No";
@@ -386,12 +390,23 @@ function ReportCard({ report, defaultExpanded = false }: { report: Report; defau
 
         {/* Right: stars + badges */}
         <div className="flex items-center gap-2.5 flex-wrap sm:flex-nowrap sm:justify-end">
+          {isCurrentRatingVersion(report as any) ? (
+            <div className="flex items-center gap-3 flex-wrap">
+              <span className="flex items-center gap-1.5 font-outfit text-xs text-[#414141]">
+                Teacher Rating <OutlineStars count={Number(report.rating_teacher_average)} />
+              </span>
+              <span className="flex items-center gap-1.5 font-outfit text-xs text-[#414141]">
+                School Rating <OutlineStars count={Number(report.rating_school_average)} />
+              </span>
+            </div>
+          ) : (
           <OutlineStars count={AvgRatings({
             classroom_behavior: report.classroom_behavior,
             lesson_preparedness: report.lesson_preparedness, school_cleanliness: report.school_cleanliness,
             staff_friendliness: report.staff_friendliness,
             support_level: report.support_level,
           })} />
+          )}
           <div className="flex items-center gap-2.5">
             {report.feedback_only ? (
               <PrivateFeedbackBadge />
@@ -409,7 +424,8 @@ function ReportCard({ report, defaultExpanded = false }: { report: Report; defau
                 <PublicationBadge publishedAt={report.published_at} />
               </>
             )}
-            <SentimentBadge sentiment={report.sentiments} />
+            {/* New-format reports have no legacy sentiment; show nothing rather than a default. */}
+            {report.sentiments && <SentimentBadge sentiment={report.sentiments} />}
           </div>
         </div>
       </div>
@@ -457,25 +473,9 @@ function ReportCard({ report, defaultExpanded = false }: { report: Report; defau
       >
         <div className="overflow-hidden">
           <div className="space-y-2.5 sm:space-y-3 lg:space-y-3.5 pb-1">
-            {[
-              { label: "Classroom Behavior", score: Number(report.classroom_behavior) },
-              {
-                label: "Lesson Preparedness",
-                score: report.lesson_preparedness,
-              },
-              {
-                label: "Staff Friendliness",
-                score: report.staff_friendliness,
-              },
-              {
-                label: "School Cleanliness",
-                score: report.school_cleanliness,
-              },
-              {
-                label: "Support Level",
-                score: report.support_level,
-              },
-            ].map(({ label, score }) => (
+            {reviewDetailItems(report as any).map(({ label, score, heading }) => heading ? (
+              <div key={label} className="pt-1 text-sm sm:text-base font-semibold text-[#121212] font-outfit">{label}</div>
+            ) : (
               <div
                 key={label}
                 className="flex flex-row sm:items-center sm:justify-between gap-2 sm:gap-3 lg:gap-4"

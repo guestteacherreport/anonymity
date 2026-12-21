@@ -5,11 +5,13 @@ import { useParams } from "next/navigation";
 import Header from "../../components/Header";
 import Footer from "../../components/Footer";
 import { AvgRatings, formatDate } from "@/lib/function";
+import { aggregateRatingText, aggregateRatingValue, aggregateReviewCountText, earlierReviewsText, reviewDetailItems, reviewHeadlineAverage } from "@/lib/reviewQuestions";
 import { useId } from "react";
 import { ChatIcon, ChevronLeftIcon, ChevronRightIcon, LocationIcon, SchoolIcon } from "@/lib/icons";
 import toast from "react-hot-toast";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { goBackToList } from "@/lib/browseList";
 import { useSession } from "next-auth/react";
 
 // --- Icon Components ---
@@ -218,6 +220,9 @@ interface Review {
   staff_friendliness: number,
   school_cleanliness: number,
   support_level: number,
+  rating_version?: number,
+  rating_teacher_average?: number | string | null,
+  rating_school_average?: number | string | null,
   return_to_school: number,
   return_to_teacher: number,
   teacher_comment: string,
@@ -289,7 +294,7 @@ function ReviewCard({ review }: { review: Review }) {
       {/* Top row: stars, reviewer, teacher, date, sentiment */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-3 lg:gap-4 flex-wrap">
         <div className="flex items-center gap-2 sm:gap-3 lg:gap-4 flex-wrap">
-          <ReviewStars count={Number(AvgRatings({
+          <ReviewStars count={reviewHeadlineAverage(review as any, "school") ?? Number(AvgRatings({
             classroom_behavior: review.classroom_behavior,
             lesson_preparedness: review.lesson_preparedness, school_cleanliness: review.school_cleanliness,
             staff_friendliness: review.staff_friendliness,
@@ -405,13 +410,9 @@ function ReviewCard({ review }: { review: Review }) {
       >
         <div className="overflow-hidden">
           <div className="space-y-2.5 sm:space-y-3 lg:space-y-3.5 pb-1">
-            {[
-              { label: "Classroom Behavior", score: review.classroom_behavior },
-              { label: "Lesson Preparedness", score: review.lesson_preparedness },
-              { label: "Staff Friendliness", score: review.staff_friendliness },
-              { label: "School Cleanliness", score: review.school_cleanliness },
-              { label: "Support Level", score: review.support_level },
-            ].map(({ label, score }) => (
+            {reviewDetailItems(review as any).map(({ label, score, heading }) => heading ? (
+              <div key={label} className="pt-1 text-sm sm:text-base font-semibold text-[#121212] font-outfit">{label}</div>
+            ) : (
               <div
                 key={label}
                 className="flex flex-row sm:items-center sm:justify-between gap-2 sm:gap-3 lg:gap-4"
@@ -739,7 +740,19 @@ export default function SchoolDetailPage() {
       <main className="flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-14 py-6 sm:py-10 pb-12 sm:pb-[80px]">
         <div className="flex items-center justify-between gap-3 mb-4">
           <button
-            onClick={() => router.back()}
+            onClick={() => {
+              let store: Storage | null = null;
+              try {
+                store = window.sessionStorage;
+              } catch {}
+              goBackToList("school", {
+                historyLength: window.history.length,
+                search: window.location.search,
+                back: () => router.back(),
+                push: (href) => router.push(href),
+                store,
+              });
+            }}
             className="flex items-center gap-2 text-[#0171F9] hover:text-blue-700 transition-colors cursor-pointer"
             aria-label="Go back"
           >
@@ -777,10 +790,11 @@ export default function SchoolDetailPage() {
 
             {/* Right: rating */}
             <div className="flex items-start gap-2 sm:gap-4 lg:flex-shrink-0 ">
-              <span className="text-[#191C1D] font-[Outfit] font-bold text-3xl sm:text-4xl lg:text-5xl sm:mt-0 mt-[-7px] leading-10">{schoolData.avg_rating?.toFixed(1)}</span>
+              <span className="text-[#191C1D] font-[Outfit] font-bold text-3xl sm:text-4xl lg:text-5xl sm:mt-0 mt-[-7px] leading-10">{aggregateRatingText(schoolData as any)}</span>
               <div className="flex flex-col items-end gap-1 sm:gap-1.5 pb-1">
-                <StarRating rating={schoolData.avg_rating} size="lg" />
-                <span className="text-[#9CA3AF] font-inter text-sm font-normal">{schoolData.total_reports} reviews</span>
+                <StarRating rating={aggregateRatingValue(schoolData as any) ?? 0} size="lg" />
+                <span className="text-[#9CA3AF] font-inter text-sm font-normal">{aggregateReviewCountText(schoolData as any)}</span>
+                {earlierReviewsText(schoolData as any) && <span className="text-[#9CA3AF] font-inter text-xs font-normal">{earlierReviewsText(schoolData as any)}</span>}
               </div>
             </div>
           </div>

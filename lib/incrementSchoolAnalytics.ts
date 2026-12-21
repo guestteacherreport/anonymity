@@ -1,6 +1,8 @@
 import { supabase } from "@/lib/supabase";
 import { ObjectType } from "./types";
 import { openai } from "./openai";
+import { getOpenAIModel } from "./openaiModel";
+import { SUMMARY_REPORT_LIMIT } from "./ratingSummaries";
 
 export async function incrementSchoolAnalytics(
     report: ObjectType
@@ -22,6 +24,14 @@ export async function incrementSchoolAnalytics(
         school.total_reports || 0;
     const newTotal = currentTotal + 1;
 
+    // Feature 2.3: total_reports also counts new-format (version 2) reports,
+    // which never touch avg_rating. avg_rating is weighted only by the number
+    // of legacy reports behind it, so new reports cannot dilute it. Until the
+    // first new-format report exists rating_review_count is 0 and this is
+    // exactly the original calculation.
+    const newFormatCount = Number(school.rating_review_count || 0);
+    const legacyCount = Math.max(0, currentTotal - newFormatCount);
+
     // =========================
     // REPORT RATING
     // =========================
@@ -36,13 +46,13 @@ export async function incrementSchoolAnalytics(
         ) / 5;
 
     const avgRating =
-        currentTotal === 0
+        legacyCount === 0
             ? reportRating
             : (
                 school.avg_rating *
-                currentTotal +
+                legacyCount +
                 reportRating
-            ) / newTotal;
+            ) / (legacyCount + 1);
 
     // =========================
     // RETURN TO SCHOOL %
@@ -144,7 +154,10 @@ export async function incrementSchoolAnalytics(
             (report.AI_riskLevel === "High" ? 1 : 0),
 
         sentiment,
-        calculated_risk: calculatedRisk,
+
+        // Once new-format ratings exist, calculated_risk belongs to the new
+        // two-decimal rating (apply_report_aggregates) and is left alone.
+        ...(newFormatCount === 0 && { calculated_risk: calculatedRisk }),
     };
 
     let aiSummary: string | null = null;
@@ -164,7 +177,7 @@ export async function incrementSchoolAnalytics(
                     .order("created_at", {
                         ascending: false,
                     })
-                    .limit(5);
+                    .limit(SUMMARY_REPORT_LIMIT);
 
             const feedbackText =
                 recentReports
@@ -183,7 +196,7 @@ export async function incrementSchoolAnalytics(
             if (feedbackText) {
                 const response =
                     await openai.responses.create({
-                        model: "gpt-5-mini",
+                        model: getOpenAIModel(),
 
                         input: `Generate an updated school feedback using the existing feedback and the latest guest teacher feedback.
 

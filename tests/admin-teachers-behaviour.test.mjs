@@ -497,6 +497,119 @@ test("an explicitly changed location is saved, with blank falling back to the sc
   assert.equal(updateOf(db).city, "School City");
 });
 
+// ── Edit form scenarios A–D ─────────────────────────────────────────────────
+// The edit form loads the stored location and re-sends all three fields on every
+// save (see TeacherFormPanel), so these use that full payload shape.
+
+const stored = { ...teacher, city: "Dallas", state: "TX", zipcode: "75001" };
+const formBody = (over = {}) => ({
+  name: "Ann Lee", status: 1, school_id: 1, city: "Dallas", state: "TX", zipcode: "75001", ...over,
+});
+const LOC = ["city", "state", "zipcode"];
+const schoolOne = { id: 1, city: "School City", state: "CA", zipcode: "90001" };
+
+test("A: name-only edit with the form's full payload leaves location untouched", async () => {
+  const db = updateDb({ current: stored, school: schoolOne });
+  const res = await updateTeacher(db, 5, formBody({ name: "Ann Marie Lee" }), parseStatus);
+  assert.equal(res.status, 200);
+  const upd = updateOf(db);
+  assert.equal(upd.name, "Ann Marie Lee");
+  for (const k of LOC) assert.ok(!(k in upd), `${k} must not be written`);
+  assert.ok(!tables(db).includes("schools"), "no school fallback lookup needed");
+});
+
+test("A: name-only edit tolerates whitespace-padded stored location", async () => {
+  const db = updateDb({ current: { ...stored, city: " Dallas " } });
+  await updateTeacher(db, 5, formBody({ name: "Ann Marie Lee" }), parseStatus);
+  assert.ok(!("city" in updateOf(db)));
+});
+
+for (const key of LOC) {
+  test(`B: changing only ${key} saves it and keeps name, status, school and the other location fields`, async () => {
+    const value = { city: "Houston", state: "OK", zipcode: "77001" }[key];
+    const db = updateDb({ current: stored });
+    const res = await updateTeacher(db, 5, formBody({ [key]: value }), parseStatus);
+    assert.equal(res.status, 200);
+    const upd = updateOf(db);
+    assert.equal(upd[key], value);
+    for (const other of LOC.filter((k) => k !== key)) assert.ok(!(other in upd), `${other} untouched`);
+    assert.equal(upd.name, "Ann Lee");
+    assert.equal(upd.status, 1);
+    assert.ok(!("school_id" in upd));
+  });
+}
+
+test("B: an invalid changed location is rejected with nothing written", async () => {
+  const db = updateDb({ current: stored });
+  const res = await updateTeacher(db, 5, formBody({ zipcode: "!!" }), parseStatus);
+  assert.equal(res.status, 400);
+  assert.ok(!db.log.some((q) => step(q, "update").length));
+});
+
+test("C: name and location changed together are all saved", async () => {
+  const db = updateDb({ current: stored });
+  const res = await updateTeacher(db, 5, formBody({ name: "Anna Lee", city: "Houston", state: "OK", zipcode: "77001" }), parseStatus);
+  assert.equal(res.status, 200);
+  const upd = updateOf(db);
+  assert.equal(upd.name, "Anna Lee");
+  assert.deepEqual([upd.city, upd.state, upd.zipcode], ["Houston", "OK", "77001"]);
+  assert.ok(tables(db).includes("teachers") && db.log.length === 3, "read + duplicate check + update");
+});
+
+test("C: a duplicate name still blocks a combined edit, writing nothing", async () => {
+  const db = updateDb({ current: stored, dup: [{ id: 8, name: "Anna Lee" }] });
+  const res = await updateTeacher(db, 5, formBody({ name: "Anna Lee", city: "Houston" }), parseStatus);
+  assert.equal(res.status, 409);
+  assert.ok(!db.log.some((q) => step(q, "update").length));
+});
+
+test("D: unchanged location sent with a status change is never rewritten", async () => {
+  const db = updateDb({ current: stored });
+  await updateTeacher(db, 5, formBody({ status: 0 }), parseStatus);
+  const upd = updateOf(db);
+  for (const k of LOC) assert.ok(!(k in upd));
+});
+
+test("D: fully unchanged submit performs no write", async () => {
+  const db = updateDb({ current: stored });
+  const res = await updateTeacher(db, 5, formBody(), parseStatus);
+  assert.equal(res.status, 200);
+  assert.equal(db.log.length, 1);
+});
+
+test("D: location omitted (form not loaded) never reads or writes location", async () => {
+  const db = updateDb({ current: stored });
+  await updateTeacher(db, 5, { name: "Anna Lee", status: 1, school_id: 1 }, parseStatus);
+  assert.equal(step(db.log[0], "select")[0][1], "id, name, status, school_id");
+  const upd = updateOf(db);
+  for (const k of LOC) assert.ok(!(k in upd));
+});
+
+test("D: a blank field on a teacher whose location is already blank stays unchanged", async () => {
+  const db = updateDb({ current: { ...teacher, city: null, state: null, zipcode: null }, school: schoolOne });
+  await updateTeacher(db, 5, formBody({ name: "Anna Lee", city: "", state: "", zipcode: "" }), parseStatus);
+  const upd = updateOf(db);
+  for (const k of LOC) assert.ok(!(k in upd), `${k} not overwritten with the school's value`);
+});
+
+test("D: clearing a stored value falls back to the school's, or null if the school has none (never an empty string)", async () => {
+  let db = updateDb({ current: stored, school: schoolOne });
+  await updateTeacher(db, 5, formBody({ city: "" }), parseStatus);
+  assert.equal(updateOf(db).city, "School City");
+
+  db = updateDb({ current: stored, school: { id: 1, city: null, state: null, zipcode: null } });
+  await updateTeacher(db, 5, formBody({ city: "" }), parseStatus);
+  assert.equal(updateOf(db).city, null);
+});
+
+test("D: a legacy invalid location stays untouched when only the name changes", async () => {
+  const legacy = { ...stored, zipcode: "12345.6789" };
+  const db = updateDb({ current: legacy });
+  const res = await updateTeacher(db, 5, formBody({ name: "Anna Lee", zipcode: legacy.zipcode }), parseStatus);
+  assert.equal(res.status, 200);
+  assert.ok(!("zipcode" in updateOf(db)));
+});
+
 // ── Duplicate validation ────────────────────────────────────────────────────
 
 test("update: renaming onto an existing teacher at the school returns 409", async () => {

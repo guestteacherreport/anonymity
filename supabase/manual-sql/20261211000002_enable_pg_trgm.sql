@@ -1,0 +1,27 @@
+-- Enable pg_trgm (trigram matching) so a GIN index can serve the
+-- school-name half of the admin Teachers search (ILIKE '%term%').
+--
+-- Schema-only. The extension is created in the "extensions" schema, which is
+-- where Supabase keeps extensions; its objects are NOT referenced by
+-- admin_search_teachers (only an index operator class uses it).
+--
+-- Must be verified in a NON-PRODUCTION Supabase project first:
+--   * pg_trgm is available and the migration role may create it
+--     (it is NOT in the 2026-12-10 production backup's extension list);
+--   * the schema "extensions" exists and is where the operator class lands:
+--       select n.nspname from pg_extension e join pg_namespace n on n.oid = e.extnamespace
+--       where e.extname = 'pg_trgm';
+--
+-- Rollback: do NOT drop this extension automatically or as a routine rollback
+-- step. Leaving it installed is harmless. Dropping it is a separate, deliberate
+-- action, and only after:
+--   1. the trigram index (20261211000003) is dropped, and
+--   2. you have checked that nothing else uses it: indexes on other tables with
+--      gin_trgm_ops / gist_trgm_ops, functions or views calling similarity(),
+--      word_similarity(), show_trgm() or the % / <-> operators, or other
+--      objects reported by pg_depend (extensions, pg_describe_object).
+-- Then run a plain `drop extension pg_trgm;` and let it fail if anything
+-- still depends on it. NEVER add CASCADE: it would silently drop dependent
+-- indexes and objects.
+
+create extension if not exists pg_trgm with schema extensions;

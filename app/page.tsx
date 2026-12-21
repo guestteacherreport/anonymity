@@ -16,6 +16,7 @@ async function getHomePageData() {
       recentReportsResult,
       reportsCountResult,
       schoolsCountResult,
+      content,
     ] = await Promise.all([
       supabase
         .from("reports")
@@ -42,21 +43,24 @@ async function getHomePageData() {
         .from("reports")
         .select("*", {
           count: "exact",
-          head: true,
         })
         .eq("status", 2)
         .eq("feedback_only", false)
-        .not("published_at", "is", null),
+        .not("published_at", "is", null)
+        .limit(0),
 
       supabase
         .from("schools")
         .select("*", {
           count: "exact",
-          head: true,
-        }),
+        })
+        .limit(0),
+
+      getPublishedContentPage("home"),
     ]);
 
     return {
+      content,
       recentReports:
         recentReportsResult.data || [],
 
@@ -72,7 +76,10 @@ async function getHomePageData() {
       error
     );
 
+    // getPublishedContentPage never throws (it falls back to defaults), so the
+    // content stays correct even when the stats queries fail.
     return {
+      content: await getPublishedContentPage("home"),
       recentReports: [],
       totalReports: 0,
       totalSchools: 0,
@@ -82,11 +89,11 @@ async function getHomePageData() {
 
 export default async function Home() {
   const {
+    content,
     recentReports,
     totalReports,
     totalSchools,
   } = await getHomePageData();
-  const content = await getPublishedContentPage("home");
 
   const formatCount = (count: number) => {
   if (count >= 1000000) {

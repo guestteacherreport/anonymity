@@ -381,69 +381,113 @@ export default function DataExportPage() {
   // City (Export Data form) and Filter by City (Recent Data Export table)
   // are separate fields with their own suggestion lists - each gets its own
   // effect so typing in one never shows/overwrites the other's dropdown.
+  // Each search below cancels the previous request when the term changes (or
+  // the page unmounts), so a slow older response can't overwrite newer
+  // suggestions. A cancelled request never touches state; its cleanup settles
+  // the loading flag, and a newer search switches it back on.
   useEffect(() => {
+    if (!debouncedCityInput) return;
+    const controller = new AbortController();
+
     const fetchCities = async () => {
       setLoadingCities(true);
       try {
-        const res = await fetch(`/api/data-export/cities?search=${encodeURIComponent(debouncedCityInput)}`);
+        const res = await fetch(`/api/data-export/cities?search=${encodeURIComponent(debouncedCityInput)}`, {
+          signal: controller.signal,
+        });
         const data = await res.json();
         if (data.success) {
           setCitySuggestions(data.cities);
         }
       } catch (error) {
+        if (controller.signal.aborted) return;
         console.error("Error fetching cities:", error);
         toast.error("Failed to load cities");
       } finally {
-        setLoadingCities(false);
+        if (!controller.signal.aborted) setLoadingCities(false);
       }
     };
 
-    if (debouncedCityInput) fetchCities();
+    fetchCities();
+    return () => {
+      controller.abort();
+      // The request this cleanup cancels can no longer settle the loader
+      // itself; if a newer search follows it turns the loader back on.
+      setLoadingCities(false);
+    };
   }, [debouncedCityInput]);
 
   useEffect(() => {
+    if (!debouncedCityFilter) return;
+    const controller = new AbortController();
+
     const fetchFilterCities = async () => {
       setLoadingCitiesFilter(true);
       try {
-        const res = await fetch(`/api/data-export/cities?search=${encodeURIComponent(debouncedCityFilter)}`);
+        const res = await fetch(`/api/data-export/cities?search=${encodeURIComponent(debouncedCityFilter)}`, {
+          signal: controller.signal,
+        });
         const data = await res.json();
         if (data.success) {
           setFilterCitySuggestions(data.cities);
         }
       } catch (error) {
+        if (controller.signal.aborted) return;
         console.error("Error fetching cities:", error);
         toast.error("Failed to load cities");
       } finally {
-        setLoadingCitiesFilter(false);
+        if (!controller.signal.aborted) setLoadingCitiesFilter(false);
       }
     };
 
-    if (debouncedCityFilter) fetchFilterCities();
+    fetchFilterCities();
+    return () => {
+      controller.abort();
+      // The request this cleanup cancels can no longer settle the loader
+      // itself; if a newer search follows it turns the loader back on.
+      setLoadingCitiesFilter(false);
+    };
   }, [debouncedCityFilter]);
 
 
   // Fetch schools, scoped to the selected City (if any) and/or the typed
   // search text, with pagination so "Load more" can reach every match
   // instead of the whole schools table being fetched at once.
+  // Only the newest school request may update state: starting a new search
+  // (or "Load more") cancels the one still in flight, and clearing the search
+  // cancels it too, so a slow older page can't be appended to or replace
+  // newer results.
+  const schoolsRequest = useRef<AbortController | null>(null);
+  useEffect(() => () => schoolsRequest.current?.abort(), []);
+
   const fetchSchools = useCallback(async (searchTerm: string, cityFilter: string, page = 1, append = false) => {
+    schoolsRequest.current?.abort();
+
     if (!searchTerm.trim() && !cityFilter) {
+      schoolsRequest.current = null;
       setSchoolSuggestions([]);
       setSchoolHasMore(false);
+      setLoadingSchools(false);
+      setSchoolLoadingMore(false);
       return;
     }
+
+    const controller = new AbortController();
+    schoolsRequest.current = controller;
 
     try {
       if (append) {
         setSchoolLoadingMore(true);
       } else {
         setLoadingSchools(true);
+        setSchoolLoadingMore(false);
       }
 
       const params = new URLSearchParams({ page: String(page) });
       if (searchTerm.trim()) params.append("search", searchTerm.trim());
       if (cityFilter) params.append("city", cityFilter);
 
-      const res = await fetch(`/api/data-export/schools?${params}`);
+      const res = await fetch(`/api/data-export/schools?${params}`, { signal: controller.signal });
       const data = await res.json();
       if (data.success) {
         const results = data.schools.map((s: any) => ({ id: s.id, name: s.name, city: s.city, state: s.state }));
@@ -452,6 +496,7 @@ export default function DataExportPage() {
         setSchoolPage(page);
       }
     } catch (error) {
+      if (controller.signal.aborted) return;
       console.error("Error fetching schools:", error);
       toast.error("Failed to load schools");
       if (!append) {
@@ -459,8 +504,10 @@ export default function DataExportPage() {
         setSchoolHasMore(false);
       }
     } finally {
-      setLoadingSchools(false);
-      setSchoolLoadingMore(false);
+      if (!controller.signal.aborted) {
+        setLoadingSchools(false);
+        setSchoolLoadingMore(false);
+      }
     }
   }, []);
 
@@ -469,6 +516,9 @@ export default function DataExportPage() {
   }, [debouncedSchoolInput, city, fetchSchools]);
 
   useEffect(() => {
+    if (!debouncedTeacherInput) return;
+    const controller = new AbortController();
+
     const fetchTeachers = async () => {
       setLoadingTeachers(true);
       try {
@@ -476,23 +526,29 @@ export default function DataExportPage() {
         if (debouncedTeacherInput) params.append("search", debouncedTeacherInput);
 
         const res = await fetch(
-          `/api/data-export/teachers?${params}`
+          `/api/data-export/teachers?${params}`,
+          { signal: controller.signal }
         );
         const data = await res.json();
         if (data.success) {
           setTeacherSuggestions(data.teachers.map((t: any) => t.name));
         }
       } catch (error) {
+        if (controller.signal.aborted) return;
         console.error("Error fetching teachers:", error);
         toast.error("Failed to load teachers");
       } finally {
-        setLoadingTeachers(false);
+        if (!controller.signal.aborted) setLoadingTeachers(false);
       }
     };
 
-    if (debouncedTeacherInput) {
-      fetchTeachers();
-    }
+    fetchTeachers();
+    return () => {
+      controller.abort();
+      // The request this cleanup cancels can no longer settle the loader
+      // itself; if a newer search follows it turns the loader back on.
+      setLoadingTeachers(false);
+    };
   }, [debouncedTeacherInput]);
 
   const handleCitySelect = (selectedCity: string) => {
@@ -693,10 +749,11 @@ export default function DataExportPage() {
       }
     };
 
-  // Fetch all exported reports once on mount to extract cities
-  useEffect(() => {
-    fetchAllCities(1);
-  }, []);
+  // The first page of history is loaded by the effect below (with the city
+  // filter, which is empty on mount). A second mount-time call to
+  // fetchAllCities(1) asked the server for the identical page and only added
+  // exportedCities, which nothing reads, so it was dropped. fetchAllCities is
+  // still used to refresh the list after an export.
 
   // Fetch reports with pagination and filtering
   useEffect(() => {

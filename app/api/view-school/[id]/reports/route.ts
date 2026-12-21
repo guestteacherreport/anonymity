@@ -52,7 +52,7 @@ export async function GET(
     let reportsQuery = supabase
       .from("reports")
       .select(
-        "id, your_name, teacher_id, teacher_name, created_at, AI_sentiment, feedback, tags, classroom_behavior, lesson_preparedness, staff_friendliness, school_cleanliness, support_level, return_to_school, return_to_teacher, teacher_comment, school_comment",
+        "id, your_name, teacher_id, teacher_name, created_at, AI_sentiment, feedback, tags, classroom_behavior, lesson_preparedness, staff_friendliness, school_cleanliness, support_level, rating_version, rating_classroom_behavior, rating_lesson_preparedness, rating_classroom_management, rating_classroom_tidiness, rating_student_engagement, rating_staff_friendliness, rating_school_cleanliness, rating_support_level, rating_school_leadership, rating_welcoming_school_environment, rating_teacher_average, rating_school_average, return_to_school, return_to_teacher, teacher_comment, school_comment",
         { count: "exact" }
       )
       .eq("status", 2)

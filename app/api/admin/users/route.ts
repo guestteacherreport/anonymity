@@ -26,6 +26,8 @@ export async function GET(req: Request) {
     const page = parseInt(searchParams.get("page") || "1");
     const limit = parseInt(searchParams.get("limit") || "10");
     const search = searchParams.get("search") || "";
+    // Role filter: admin | guest_teacher. Anything else = all.
+    const roleFilter = searchParams.get("role") || "";
 
     const offset = (page - 1) * limit;
 
@@ -33,6 +35,10 @@ export async function GET(req: Request) {
 
     if (search.trim()) {
       query = query.or(`full_name.ilike.%${search}%,email.ilike.%${search}%`);
+    }
+
+    if (roleFilter === "admin" || roleFilter === "guest_teacher") {
+      query = query.eq("role", roleFilter);
     }
 
     const { data, error, count } = await query

@@ -26,11 +26,12 @@ export async function GET(
     // /reports endpoint, mirroring the school detail page.
     const { count: totalReports, error: reportsError } = await supabase
       .from("reports")
-      .select("*", { count: "exact", head: true })
+      .select("*", { count: "exact" })
       .eq("teacher_id", id)
       .eq("status", 2)
       .eq("feedback_only", false)
-      .not("published_at", "is", null);
+      .not("published_at", "is", null)
+      .limit(0);
 
     if (reportsError) {
       return NextResponse.json(
@@ -46,30 +47,33 @@ export async function GET(
     ] = await Promise.all([
       supabase
         .from("reports")
-        .select("*", { count: "exact", head: true })
+        .select("*", { count: "exact" })
         .eq("teacher_id", id)
         .eq("status", 2)
         .eq("feedback_only", false)
         .not("published_at", "is", null)
-        .eq("return_to_teacher", 1),
+        .eq("return_to_teacher", 1)
+        .limit(0),
 
       supabase
         .from("reports")
-        .select("*", { count: "exact", head: true })
+        .select("*", { count: "exact" })
         .eq("teacher_id", id)
         .eq("status", 2)
         .eq("feedback_only", false)
         .not("published_at", "is", null)
-        .eq("return_to_teacher", 2),
+        .eq("return_to_teacher", 2)
+        .limit(0),
 
       supabase
         .from("reports")
-        .select("*", { count: "exact", head: true })
+        .select("*", { count: "exact" })
         .eq("teacher_id", id)
         .eq("status", 2)
         .eq("feedback_only", false)
         .not("published_at", "is", null)
-        .eq("return_to_teacher", 3),
+        .eq("return_to_teacher", 3)
+        .limit(0),
     ]);
 
 

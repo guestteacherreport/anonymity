@@ -1,8 +1,10 @@
 "use client";
 
 import Pagination, { PaginationControls } from "@/app/components/Pagination";
+import { LocationFilterIcon, RiskFilterIcon, StatusFilterIcon, FilterValueLabel } from "@/app/components/FilterIcons";
 import { DeleteWarningIcon } from "@/lib/icons";
 import { ASTERISK_SEARCH_MESSAGE, describeFilterHiding, listSearchProblem, normalizeSearchTerm } from "@/lib/adminTeachers";
+import type { TeacherStats } from "@/lib/adminTeacherStats";
 import {
   hasActiveTeacherFilters,
   pageSyncTarget,
@@ -13,6 +15,7 @@ import {
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import toast from "react-hot-toast";
+import { TeachersListSkeleton } from "@/app/components/AdminSkeletons";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -21,6 +24,7 @@ interface SchoolOption {
   school_name: string;
   city?: string | null;
   state?: string | null;
+  zipcode?: string | null;
 }
 
 interface TeacherRow {
@@ -54,8 +58,13 @@ const STATE_GROUPS = [
 const SEARCH_DEBOUNCE_MS = 400;
 const INPUT_CLS =
   "h-10 sm:h-12 px-3 sm:px-4 rounded-lg bg-[#F3F4F5] font-inter text-sm text-[#323152] placeholder:text-[#6B7280] outline-none focus:ring-2 focus:ring-[#0171F9]/30 transition disabled:opacity-50 disabled:cursor-not-allowed";
+const ChevronDownIcon = () => (
+  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+    <path d="M4 6l4 4 4-4" stroke="#121212" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+);
 const FILTER_CLS =
-  "w-full appearance-none pl-3 pr-8 py-2.5 sm:py-[11px] rounded-[10px] border border-[rgba(178,178,178,0.20)] bg-[#FAFCFF] font-inter text-xs sm:text-sm text-[#121212] cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#0171F9]";
+  "w-full appearance-none pl-9 sm:pl-10 pr-7 sm:pr-8 h-10 sm:h-11 rounded-[10px] border border-[rgba(178,178,178,0.20)] bg-[#FAFCFF] font-inter text-xs sm:text-sm text-transparent [&_option]:text-[#121212] [&_optgroup]:text-[#121212] cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#0171F9]";
 const TH_CLS =
   "text-left px-2 sm:px-4 lg:px-5 py-2.5 sm:py-3.5 font-inter font-medium text-[11px] sm:text-xs text-[#6F6C70] uppercase tracking-wide whitespace-nowrap";
 const TD_CLS = "px-2 sm:px-4 lg:px-5 py-2.5 sm:py-[17.5px] font-inter text-[12px] sm:text-[14px] text-[#030711]";
@@ -229,6 +238,43 @@ function TeacherFormPanel({
   const [error, setError] = useState<string | null>(null);
   const [errors, setErrors] = useState<{ name?: string; school?: string }>({});
   const originalSchoolId = teacher?.school_id ?? null;
+  const [city, setCity] = useState("");
+  const [stateVal, setStateVal] = useState("");
+  const [zipcode, setZipcode] = useState("");
+  // Edit: location fields stay disabled (and are not sent) until the teacher's
+  // current values have loaded, so a slow load can never blank them.
+  const [locLoaded, setLocLoaded] = useState(mode === "add");
+  const [locError, setLocError] = useState(false);
+
+  useEffect(() => {
+    if (mode !== "edit" || !teacher) return;
+    const controller = new AbortController();
+    (async () => {
+      try {
+        const res = await fetch(`/api/admin/teachers/${teacher.id}`, { signal: controller.signal });
+        const data = await res.json();
+        if (!res.ok || !data.success) throw new Error("load failed");
+        setCity(data.teacher.city ?? "");
+        setStateVal(data.teacher.state ?? "");
+        setZipcode(data.teacher.zipcode ?? "");
+        setLocLoaded(true);
+      } catch (err) {
+        if ((err as Error)?.name === "AbortError") return;
+        setLocError(true);
+      }
+    })();
+    return () => controller.abort();
+  }, [mode, teacher]);
+
+  // Picking a school pre-fills its city/state/zipcode; the admin can then edit them.
+  const handleSchoolChange = (s: SchoolOption | null) => {
+    setSchool(s);
+    if (s) {
+      setCity(s.city ?? "");
+      setStateVal(s.state ?? "");
+      setZipcode(s.zipcode ?? "");
+    }
+  };
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -242,9 +288,15 @@ function TeacherFormPanel({
 
     setSaving(true);
     try {
-      // Location is never sent: the server keeps existing city/state/zipcode
-      // and, when the school changes, re-bases them on the new school.
-      const payload = { name: name.trim(), status, school_id: school.id };
+      // Blank location falls back to the school's on the server. In edit mode
+      // it is only sent once loaded; unchanged values are ignored by the server
+      // (and re-based on the new school when the school changes).
+      const payload: Record<string, unknown> = { name: name.trim(), status, school_id: school.id };
+      if (locLoaded) {
+        payload.city = city.trim();
+        payload.state = stateVal.trim();
+        payload.zipcode = zipcode.trim();
+      }
       const res = await fetch(mode === "add" ? "/api/admin/teachers" : `/api/admin/teachers/${teacher!.id}`, {
         method: mode === "add" ? "POST" : "PUT",
         headers: { "Content-Type": "application/json" },
@@ -319,12 +371,44 @@ function TeacherFormPanel({
             </select>
           </div>
 
-          <SchoolPicker value={school} onChange={setSchool} disabled={saving} invalid={Boolean(errors.school)} />
+          <SchoolPicker value={school} onChange={handleSchoolChange} disabled={saving} invalid={Boolean(errors.school)} />
           {errors.school && <p role="alert" className="font-inter text-xs text-[#E02C2C] -mt-2">{errors.school}</p>}
           {mode === "edit" && school && school.id !== originalSchoolId && (
             <p className="font-inter text-xs text-[#6F6C70]">
-              Moving this teacher also updates their city, state and zipcode to the new school&apos;s. A teacher with reports or
-              calendar events can&apos;t be moved; set them to Inactive and add them at the new school instead.
+              Moving this teacher also updates their city, state and zipcode to the new school&apos;s (pre-filled below; you can edit them). A teacher with reports or calendar events can&apos;t be moved; set them to Inactive and add them at the new
+              school instead.
+            </p>
+          )}
+
+          {(
+            [
+              { id: "city", label: "City", value: city, set: setCity, max: 100, placeholder: "Enter City" },
+              { id: "state", label: "State", value: stateVal, set: setStateVal, max: 50, placeholder: "Enter State" },
+              { id: "zipcode", label: "Zipcode", value: zipcode, set: setZipcode, max: 10, placeholder: "Enter Zipcode" },
+            ] as const
+          ).map((f) => (
+            <div key={f.id} className="flex flex-col gap-0.5">
+              <label htmlFor={`teacher-form-${f.id}`} className="font-outfit font-medium text-sm sm:text-base text-[#212121] leading-6">
+                {f.label}
+              </label>
+              <input
+                id={`teacher-form-${f.id}`}
+                type="text"
+                value={f.value}
+                maxLength={f.max}
+                disabled={saving || !locLoaded}
+                onChange={(e) => f.set(e.target.value)}
+                placeholder={f.placeholder}
+                className={INPUT_CLS}
+              />
+            </div>
+          ))}
+          <p className="font-inter text-xs text-[#6F6C70] -mt-1">
+            Pre-filled from the selected school; edit them if this teacher differs. Blank uses the school&apos;s.
+          </p>
+          {locError && (
+            <p role="alert" className="font-inter text-xs text-[#E02C2C]">
+              Couldn&apos;t load this teacher&apos;s city, state and zipcode. Close and reopen to try again.
             </p>
           )}
 
@@ -428,6 +512,10 @@ function TeachersPageContent() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
+  // Global teacher counts (total / active / inactive): independent of the
+  // list's search, filters and page, refreshed after every add, edit or delete.
+  const [stats, setStats] = useState<TeacherStats | null>(null);
+  const [statsFailed, setStatsFailed] = useState(false);
 
   const [panel, setPanel] = useState<{ mode: "add" | "edit"; teacher: TeacherRow | null } | null>(null);
   const [toDelete, setToDelete] = useState<TeacherRow | null>(null);
@@ -511,6 +599,24 @@ function TeachersPageContent() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentPage, pageSize, search, stateFilter, statusFilter, riskFilter, refreshKey]);
 
+  useEffect(() => {
+    const controller = new AbortController();
+    (async () => {
+      try {
+        const res = await fetch("/api/admin/teachers/stats", { signal: controller.signal, cache: "no-store" });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.success || !data.stats) throw new Error(data.message || "Failed to load teacher statistics");
+        setStats(data.stats as TeacherStats);
+        setStatsFailed(false);
+      } catch (err) {
+        if ((err as Error)?.name === "AbortError") return;
+        console.error("Error fetching teacher statistics:", err);
+        setStatsFailed(true);
+      }
+    })();
+    return () => controller.abort();
+  }, [refreshKey]);
+
   const reload = useCallback(() => setRefreshKey((k) => k + 1), []);
 
   const confirmDelete = async () => {
@@ -535,14 +641,7 @@ function TeachersPageContent() {
   };
 
   if (initialLoading) {
-    return (
-      <main className="flex-1 overflow-y-auto p-6 lg:p-8 flex items-center justify-center">
-        <div className="flex flex-col items-center gap-4">
-          <div className="w-12 h-12 border-4 border-[#E5E7EB] border-t-[#0171F9] rounded-full animate-spin" />
-          <p className="font-inter text-[#6B7280]">Loading teachers...</p>
-        </div>
-      </main>
-    );
+    return <TeachersListSkeleton />;
   }
 
   const filtered = hasActiveTeacherFilters(urlState);
@@ -562,77 +661,123 @@ function TeachersPageContent() {
         </button>
       </div>
 
+      <section aria-label="Teacher statistics" className="mb-4 sm:mb-6">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
+          {[
+            { label: "Total teachers", value: stats?.total, color: "text-[#121212]" },
+            { label: "Active teachers", value: stats?.active, color: "text-[#10B981]" },
+            { label: "Inactive teachers", value: stats?.inactive, color: "text-[#6F6C70]" },
+          ].map((item) => (
+            <div key={item.label} className="bg-white rounded-lg px-4 py-3 sm:px-5 sm:py-4">
+              <p className="font-inter text-xs sm:text-sm text-[#6F6C70]">{item.label}</p>
+              <p className={`font-outfit font-semibold text-2xl sm:text-3xl mt-1 ${item.color}`}>
+                {item.value === undefined ? "—" : item.value.toLocaleString("en-US")}
+              </p>
+            </div>
+          ))}
+        </div>
+        <p className="mt-2 font-inter text-xs text-[#6F6C70]">
+          Counts cover all teachers and do not change with the search or filters below.
+          {stats && stats.other > 0 ? ` ${stats.other.toLocaleString("en-US")} teacher(s) have no Active or Inactive status.` : ""}
+        </p>
+        {statsFailed && (
+          <p role="alert" className="mt-1 font-inter text-xs text-[#E53E3E]">
+            Teacher statistics could not be loaded{stats ? "; the figures shown may be out of date" : ""}.
+          </p>
+        )}
+      </section>
+
       <div className="bg-white rounded-lg overflow-hidden">
         <div className="px-4 pt-4 pb-0 flex flex-col gap-3 sm:gap-4">
-          <div className="w-full max-w-[540px]">
-            <div className="flex items-center gap-2 h-10 sm:h-11 px-3 sm:px-4 rounded-[14px] border border-[#EBEBF0] bg-[#FBFBFC]">
-              <input
-                type="text"
-                placeholder="Search by teacher name or school name"
-                value={searchInput}
-                maxLength={100}
-                aria-label="Search by teacher name or school name"
-                onChange={(e) => setSearchInput(e.target.value)}
-                className="flex-1 bg-transparent outline-none font-inter font-medium text-sm sm:text-[15px] text-[#323152] placeholder:text-[#323152] placeholder:opacity-50"
-              />
+          <div className="flex items-start gap-2 sm:gap-3">
+            <div className="w-full min-w-0 max-w-[540px]">
+              <div className="flex items-center gap-2 h-10 sm:h-11 px-3 sm:px-4 rounded-[14px] border border-[#EBEBF0] bg-[#FBFBFC]">
+                <input
+                  type="text"
+                  placeholder="Search by teacher name or school name"
+                  value={searchInput}
+                  maxLength={100}
+                  aria-label="Search by teacher name or school name"
+                  onChange={(e) => setSearchInput(e.target.value)}
+                  className="flex-1 bg-transparent outline-none font-inter font-medium text-sm sm:text-[15px] text-[#323152] placeholder:text-[#323152] placeholder:opacity-50"
+                />
+              </div>
+              {searchHint && (
+                <p role="alert" className="mt-1 font-inter text-xs text-[#E53E3E]">{searchHint}</p>
+              )}
             </div>
-            {searchHint && (
-              <p role="alert" className="mt-1 font-inter text-xs text-[#E53E3E]">{searchHint}</p>
-            )}
+            {/* Next to the search box; always rendered (hidden when no filter is active) so nothing shifts. */}
+            <button
+              type="button"
+              onClick={() => {
+                setSearchInput("");
+                pushedSearch.current = "";
+                router.replace(pathname, { scroll: false });
+              }}
+              className={`items-center justify-center gap-1.5 shrink-0 px-3 h-10 sm:h-11 rounded-[10px] border border-[#BFD9FB] bg-[#EFF6FF] font-inter font-medium text-xs sm:text-sm text-[#0171F9] whitespace-nowrap cursor-pointer outline-none hover:bg-[#DFEEFF] focus-visible:ring-2 focus-visible:ring-[#0171F9] ${filtered ? "inline-flex" : "hidden sm:inline-flex sm:invisible"}`}
+              disabled={!filtered}
+              tabIndex={filtered ? 0 : -1}
+              aria-hidden={!filtered}
+            >
+              <span aria-hidden="true">×</span>
+              Clear filters
+            </button>
           </div>
 
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 sm:gap-3 pb-3 sm:pb-4">
-            <select
-              value={stateFilter}
-              aria-label="Filter by school state"
-              onChange={(e) => handleFilterChange({ state: e.target.value })}
-              className={`${FILTER_CLS} sm:w-auto`}
-            >
-              <option value="All">State: All</option>
-              {STATE_GROUPS.map((g) => (
-                <optgroup key={g.label} label={g.label}>
-                  {g.codes.map((c) => (
-                    <option key={c} value={c}>
-                      State: {c}
-                    </option>
-                  ))}
-                </optgroup>
-              ))}
-            </select>
-            <select
-              value={statusFilter}
-              aria-label="Filter by status"
-              onChange={(e) => handleFilterChange({ status: e.target.value as TeacherListState["status"] })}
-              className={`${FILTER_CLS} sm:w-auto`}
-            >
-              <option value="All">Status: All</option>
-              <option value="Active">Status: Active</option>
-              <option value="Inactive">Status: Inactive</option>
-            </select>
-            <select
-              value={riskFilter}
-              aria-label="Filter by risk level"
-              onChange={(e) => handleFilterChange({ risk: e.target.value as TeacherListState["risk"] })}
-              className={`${FILTER_CLS} sm:w-auto`}
-            >
-              <option value="All">Risk: All</option>
-              <option value="High">Risk: High</option>
-              <option value="Medium">Risk: Medium</option>
-              <option value="Low">Risk: Low</option>
-            </select>
-            {filtered && (
-              <button
-                type="button"
-                onClick={() => {
-                  setSearchInput("");
-                  pushedSearch.current = "";
-                  router.replace(pathname, { scroll: false });
-                }}
-                className="px-3 py-2.5 sm:py-[11px] rounded-[10px] border border-[#E5E7EB] bg-white font-inter text-xs sm:text-sm text-[#323152] cursor-pointer hover:bg-gray-50"
+            <div className="relative sm:w-auto">
+              <select
+                value={stateFilter}
+                aria-label="Filter by school state"
+                onChange={(e) => handleFilterChange({ state: e.target.value })}
+                className={FILTER_CLS}
               >
-                Clear filters
-              </button>
-            )}
+                <option value="All">All</option>
+                {STATE_GROUPS.map((g) => (
+                  <optgroup key={g.label} label={g.label}>
+                    {g.codes.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
+              <FilterValueLabel name="State" label={stateFilter} labels={["All","XX"]} />
+              <span className="pointer-events-none absolute left-2.5 sm:left-3 top-1/2 -translate-y-1/2"><LocationFilterIcon /></span>
+              <span className="pointer-events-none absolute right-2.5 sm:right-3 top-1/2 -translate-y-1/2"><ChevronDownIcon /></span>
+            </div>
+            <div className="relative sm:w-auto">
+              <select
+                value={statusFilter}
+                aria-label="Filter by status"
+                onChange={(e) => handleFilterChange({ status: e.target.value as TeacherListState["status"] })}
+                className={FILTER_CLS}
+              >
+                <option value="All">All</option>
+                <option value="Active">Active</option>
+                <option value="Inactive">Inactive</option>
+              </select>
+              <FilterValueLabel name="Status" label={statusFilter} labels={["All","Active","Inactive"]} />
+              <span className="pointer-events-none absolute left-2.5 sm:left-3 top-1/2 -translate-y-1/2"><StatusFilterIcon /></span>
+              <span className="pointer-events-none absolute right-2.5 sm:right-3 top-1/2 -translate-y-1/2"><ChevronDownIcon /></span>
+            </div>
+            <div className="relative sm:w-auto">
+              <select
+                value={riskFilter}
+                aria-label="Filter by risk level"
+                onChange={(e) => handleFilterChange({ risk: e.target.value as TeacherListState["risk"] })}
+                className={FILTER_CLS}
+              >
+                <option value="All">All</option>
+                <option value="High">High</option>
+                <option value="Medium">Medium</option>
+                <option value="Low">Low</option>
+              </select>
+              <FilterValueLabel name="Risk" label={riskFilter} labels={["All","High","Medium","Low"]} />
+              <span className="pointer-events-none absolute left-2.5 sm:left-3 top-1/2 -translate-y-1/2"><RiskFilterIcon /></span>
+              <span className="pointer-events-none absolute right-2.5 sm:right-3 top-1/2 -translate-y-1/2"><ChevronDownIcon /></span>
+            </div>
             <div className="w-full sm:w-auto sm:ml-auto">
               <PaginationControls
                 page={currentPage}
@@ -800,7 +945,7 @@ function TeachersPageContent() {
 // useSearchParams needs a Suspense boundary.
 export default function TeachersPage() {
   return (
-    <Suspense fallback={null}>
+    <Suspense fallback={<TeachersListSkeleton />}>
       <TeachersPageContent />
     </Suspense>
   );

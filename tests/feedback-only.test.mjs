@@ -201,7 +201,7 @@ test("admin reports API filters by type", () => {
 
 test("admin UI labels feedback only, offers the filter and hides Approve/Reject for it", () => {
   const page = read("app/(protected)/admin/(other pages)/reports/page.tsx");
-  assert.match(page, /<option value="feedback">Type: Feedback only<\/option>/);
+  assert.match(page, /<option value="feedback">Feedback only<\/option>/);
   assert.match(page, /type: typeFilter/);
   assert.match(page, /\{FEEDBACK_ONLY_LABEL\}/);
   assert.match(page, /report\.status === 1 && !report\.feedback_only &&/);
@@ -288,7 +288,22 @@ test("CSV for normal reports keeps its existing columns in order", () => {
   const csv = buildReportsCsv([{ ...baseRow, job_id: "JOB-1", feedback_only: false }], "UTC");
   const header = csv.replace(/^﻿/, "").split("\r\n")[0].split(",");
   assert.deepEqual(header.slice(0, 7), ["Report ID", "Submitted On", "Status", "Report Type", "Posted As", "Reporter Name", "Job ID"]);
-  assert.equal(header.at(-1), "User ID");
+  // Feature 2.3 appends the ten new answers and both ratings after the
+  // existing columns, so "User ID" is no longer last but still ends the old set.
+  assert.deepEqual(header.slice(header.indexOf("User ID") + 1), [
+    "Classroom Behavior - Teacher (1-5)",
+    "Lesson Preparedness - Teacher (1-5)",
+    "Classroom Management - Teacher (1-5)",
+    "Classroom Tidiness - Teacher (1-5)",
+    "Student Engagement - Teacher (1-5)",
+    "Staff Friendliness - School (1-5)",
+    "School Cleanliness - School (1-5)",
+    "Support Level - School (1-5)",
+    "School Leadership - School (1-5)",
+    "Welcoming School Environment - School (1-5)",
+    "Teacher Rating",
+    "School Rating",
+  ]);
   assert.equal(buildReportsCsv([], "UTC"), "No data available");
 });
 

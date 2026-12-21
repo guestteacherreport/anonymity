@@ -11,6 +11,14 @@ import { CalendarIcon } from "@/lib/icons";
 import { formatDateOnlyMDY, parseDateOnly, toDateOnly } from "@/lib/dateOnly";
 import DatePicker from "react-datepicker";
 import "react-datepicker/dist/react-datepicker.css";
+import {
+  RATING_VERSION_CURRENT,
+  SECTION_TITLES,
+  questionsFor,
+  validateRatings,
+  type RatingKey,
+  type RatingSection,
+} from "@/lib/reviewQuestions";
 
 /* ─── Constants ───────────────────────────────────── */
 
@@ -26,12 +34,7 @@ const US_STATES = [
 
 /* ─── Types ───────────────────────────────────────── */
 
-type RatingKeys =
-  | "classroomBehavior"
-  | "lessonPreparedness"
-  | "staffFriendliness"
-  | "schoolCleanliness"
-  | "supportLevel";
+type RatingKeys = RatingKey;
 
 type FormState = {
   user_id: number,
@@ -61,12 +64,11 @@ type FormState = {
   feedback: string;
   schoolComment: string;
   teacherComment: string;
-  sentiments: string;
   error: string;
   city: string;
 };
 
-type FormErrors = Partial<Record<keyof FormState | "ratings", string>>;
+type FormErrors = Partial<Record<keyof FormState | "ratings" | `rating_${RatingKey}`, string>>;
 
 type Action =
   | { type: "SET_FIELD"; field: keyof FormState; value: any }
@@ -95,9 +97,14 @@ const initialState: FormState = {
   ratings: {
     classroomBehavior: 0,
     lessonPreparedness: 0,
+    classroomManagement: 0,
+    classroomTidiness: 0,
+    studentEngagement: 0,
     staffFriendliness: 0,
     schoolCleanliness: 0,
     supportLevel: 0,
+    schoolLeadership: 0,
+    welcomingSchoolEnvironment: 0,
   },
   selectedTags: [],
   returnToSchool: null,
@@ -108,7 +115,6 @@ const initialState: FormState = {
   feedback: "",
   schoolComment: "",
   teacherComment: "",
-  sentiments: "",
   error:"",
   city:"",
 };
@@ -199,9 +205,10 @@ function validateForm(state: FormState): FormErrors {
   // }
 
   // // ratings validation
-  const hasAnyRating = Object.values(state.ratings).some((v) => v > 0);
-  if (!hasAnyRating) {
-    errors.ratings = "Please give ratings";
+  // All ten answers are mandatory (feedback-only reports included).
+  const ratingCheck = validateRatings(state.ratings);
+  if (!ratingCheck.ok) {
+    errors.ratings = "Please answer all ten rating questions.";
   }
 
   return errors;
@@ -325,13 +332,6 @@ const WarningBanner = () => (
 
 const GRADE_LEVELS = ["Pre-K", "Elementary", "Middle School", "High School", "Special Ed"];
 
-const RATING_CATEGORIES: { label: string; key: RatingKeys }[] = [
-  { label: "Classroom Behavior", key: "classroomBehavior" },
-  { label: "Lesson Preparedness", key: "lessonPreparedness" },
-  { label: "Staff Friendliness", key: "staffFriendliness" },
-  { label: "School Cleanliness", key: "schoolCleanliness" },
-  { label: "Support Level", key: "supportLevel" },
-];
 
 const ALL_TAGS = [
   "Friendly Teachers", "Unfriendly Teachers",  "Welcoming Environment","Unwelcoming Environment",
@@ -612,12 +612,12 @@ function SubmitReportForm() {
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
 
-    const ratings = Object.values(state.ratings);
-    const averageRating = ratings.reduce((sum, value) => sum + Number(value || 0), 0) / ratings.length;
     const report = {
       ...state,
       user_id: session ? Number(session.user?.id) : 0,
-      sentiments: averageRating >= 4 ? "Positive" : averageRating >= 2.7 ? "Neutral" : averageRating > 0 ? "Negative" : "",
+      // Tells the server which form this is; an older cached form (without it)
+      // is rejected with a "please refresh" message.
+      ratingVersion: RATING_VERSION_CURRENT,
     };
     const validationErrors = validateForm(report);
     setErrors(validationErrors);
@@ -648,6 +648,15 @@ function SubmitReportForm() {
         if (data.field === "jobId") {
           setErrors((prev) => ({ ...prev, jobId: data.message }));
           scrollToError({ jobId: data.message });
+        } else if (data.field === "schoolId") {
+          setErrors((prev) => ({ ...prev, schoolName: data.message }));
+          scrollToError({ schoolName: data.message });
+        } else if (data.field === "teacherId") {
+          setErrors((prev) => ({ ...prev, teacherName: data.message }));
+          scrollToError({ teacherName: data.message });
+        } else if (data.field) {
+          setErrors((prev) => ({ ...prev, ratings: data.message }));
+          scrollToError({ ratings: data.message });
         }
         toast.error(data.message || "Failed to submit report", { duration: 6000 });
         return;
@@ -1075,19 +1084,22 @@ function SubmitReportForm() {
               <div className="h-px bg-black opacity-10" />
 
               {/* ── Ratings ── */}
-              <section className="flex flex-col gap-5 sm:gap-6" id="ratings">
+              <section className="flex flex-col gap-8 sm:gap-10" id="ratings">
                 <h2 className={`${sectionHeading} text-[#0171F9] text-lg sm:text-xl`}>Ratings</h2>
-                <div className="flex flex-col gap-3 sm:gap-4" >
-                  {RATING_CATEGORIES.map(({ label, key }) => (
-                    <div key={key} className="flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-0">
-                      <span className="flex-1 font-outfit text-sm sm:text-base font-medium text-[#121212] leading-6">{label}</span>
-                      <StarRating value={state.ratings[key]} onChange={(val) => setRating(key as RatingKeys, val)} />
-                    </div>
-                  ))}
-                  {errors.ratings && (
-                    <p className="text-red-500 text-xs">{errors.ratings}</p>
-                  )}
-                </div>
+                {(["teacher", "school"] as RatingSection[]).map((section) => (
+                  <div key={section} className="flex flex-col gap-2 sm:gap-3">
+                    <h3 className="font-outfit text-base font-semibold text-[#121212]">{SECTION_TITLES[section]}</h3>
+                    {questionsFor(section).map(({ label, key }) => (
+                      <div key={key} className="flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-0">
+                        <span className="flex-1 font-outfit text-sm sm:text-base font-medium text-[#121212] leading-6">{label}</span>
+                        <StarRating value={state.ratings[key]} onChange={(val) => setRating(key, val)} />
+                      </div>
+                    ))}
+                  </div>
+                ))}
+                {errors.ratings && !validateRatings(state.ratings).ok && (
+                  <p className="text-red-500 text-xs">{errors.ratings}</p>
+                )}
               </section>
 
               <div className="h-px bg-black opacity-10" />
@@ -1446,20 +1458,25 @@ function SubmitReportForm() {
                   <p className="font-inter text-xs font-medium uppercase tracking-wide text-[#6B7280]">Ratings</p>
                   <span className="font-inter text-xs text-[#6B7280]">Out of 5</span>
                 </div>
-                <div className="mt-3 grid grid-cols-1 gap-3">
-                  {RATING_CATEGORIES.map(({ label, key }) => {
-                    const rating = previewReport.ratings[key];
-                    return (
-                      <div key={key} className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
-                        <span className="font-inter text-sm text-[#121212]">{label}</span>
-                        <div className="flex items-center gap-1" aria-label={`${label}: ${rating} out of 5`}>
-                          {Array.from({ length: 5 }, (_, index) => index + 1).map((star) => (
-                            <span key={star} className="flex h-6 w-6 items-center justify-center">{rating >= star ? <StarFilled /> : <StarEmpty />}</span>
-                          ))}
-                        </div>
-                      </div>
-                    );
-                  })}
+                <div className="mt-3 flex flex-col gap-4">
+                  {(["teacher", "school"] as RatingSection[]).map((section) => (
+                    <div key={section} className="flex flex-col gap-3">
+                      <p className="font-inter text-sm font-semibold text-[#121212]">{SECTION_TITLES[section]}</p>
+                      {questionsFor(section).map(({ label, key }) => {
+                        const rating = previewReport.ratings[key];
+                        return (
+                          <div key={key} className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+                            <span className="font-inter text-sm text-[#121212]">{label}</span>
+                            <div className="flex items-center gap-1" aria-label={`${label}: ${rating} out of 5`}>
+                              {Array.from({ length: 5 }, (_, index) => index + 1).map((star) => (
+                                <span key={star} className="flex h-6 w-6 items-center justify-center">{rating >= star ? <StarFilled /> : <StarEmpty />}</span>
+                              ))}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ))}
                 </div>
               </section>
 

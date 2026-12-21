@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
+import { applyNameSearch, tokenPatterns } from "@/lib/browseList";
 
 export async function GET(req: NextRequest) {
   try {
@@ -26,7 +27,7 @@ export async function GET(req: NextRequest) {
         parseInt(searchParams.get("limit") || "10", 10),
         1
       ),
-      50
+      100
     );
 
     const risk = searchParams.get("risk");
@@ -42,11 +43,18 @@ export async function GET(req: NextRequest) {
 
     let teacherSchoolIds: string[] = [];
 
-    if (searchByTeacher) {
-      const { data: teachers } = await supabase
-        .from("teachers")
-        .select("school_id")
-        .ilike("name", `%${searchByTeacher}%`);
+    // Name search is word-based (see lib/browseList.ts): every word must be
+    // present, in any order, ignoring punctuation and middle initials. A term
+    // with no letters or digits is no search at all.
+    const hasTeacherSearch = tokenPatterns(searchByTeacher).length > 0;
+    const hasSchoolSearch = tokenPatterns(searchBySchool).length > 0;
+
+    if (hasTeacherSearch) {
+      const { data: teachers } = await applyNameSearch(
+        supabase.from("teachers").select("school_id"),
+        "name",
+        searchByTeacher
+      );
 
       teacherSchoolIds = teachers?.map(t => t.school_id) || [];
     }
@@ -64,6 +72,9 @@ export async function GET(req: NextRequest) {
         zipcode,
         avg_rating,
         total_reports,
+        display_avg_rating,
+        rating_avg,
+        rating_review_count,
         calculated_risk,
         return_to_school_percentage,
         sentiment,
@@ -79,14 +90,11 @@ export async function GET(req: NextRequest) {
     // =========================
     // SEARCH
     // =========================
-    if (searchBySchool) {
-      query = query.ilike(
-        "school_name",
-        `%${searchBySchool}%`
-      );
+    if (hasSchoolSearch) {
+      query = applyNameSearch(query, "school_name", searchBySchool);
     }
 
-    if(searchByTeacher && teacherSchoolIds.length == 0){
+    if (hasTeacherSearch && teacherSchoolIds.length == 0) {
       return NextResponse.json({
           success: true,
           teacherSchoolIds,
@@ -100,7 +108,7 @@ export async function GET(req: NextRequest) {
         });
     }
 
-    if (searchByTeacher && teacherSchoolIds.length > 0) {
+    if (hasTeacherSearch && teacherSchoolIds.length > 0) {
       query = query.in("id", teacherSchoolIds);
     }
     if(year){
@@ -138,7 +146,7 @@ export async function GET(req: NextRequest) {
 
       const minRating = Math.min(...values);
 
-      query = query.gt("avg_rating", minRating);
+      query = query.gt("display_avg_rating", minRating);
     }
 
     // =========================
@@ -162,7 +170,7 @@ export async function GET(req: NextRequest) {
     // SORTING
     // =========================
     query = query
-      .order("avg_rating", {
+      .order("display_avg_rating", {
         ascending: false,
       })
       .order("total_reports", {

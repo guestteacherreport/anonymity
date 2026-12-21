@@ -1,7 +1,9 @@
 import { formatDate, getSentiment } from "@/lib/function";
 import { ApproveIcon, RejectIcon } from "@/lib/icons";
+import { isLegacyReportBlocked, LEGACY_APPROVAL_PAUSED_TOOLTIP } from "@/lib/legacyReportGate";
 import { Report } from "@/lib/types";
 import { FEEDBACK_ONLY_LABEL, FEEDBACK_ONLY_STATUS_LABEL } from "@/lib/feedbackOnly";
+import RatingUpdatePanel from "@/app/components/RatingUpdatePanel";
 
 interface ViewReportProps {
   selectedReport: Report;
@@ -17,6 +19,7 @@ interface ViewReportProps {
   ) => void;
  
   ReportDetails: () => React.ReactNode;
+  onRatingsCounted?: (reportId: number, countedAt: string) => void;
 }
 
 const XIcon = () => (
@@ -95,6 +98,7 @@ function ReturnCard({
   handleApproveReport,
   handleRejectReport,
   ReportDetails,
+  onRatingsCounted,
 }: ViewReportProps) => {
     return <div className="flex flex-col h-full overflow-hidden">
                 {/* Header */}
@@ -172,7 +176,7 @@ function ReturnCard({
     
                       <svg width="17" height="17" viewBox="0 0 14 12" fill="none" xmlns="http://www.w3.org/2000/svg"><path fillRule="evenodd" clipRule="evenodd" d="M7.39539 7.41538C7.5097 7.45906 7.60199 7.54635 7.65195 7.65806C7.70192 7.76976 7.70548 7.89674 7.66185 8.01107C7.26862 9.03999 6.67047 9.60738 5.94431 9.89168C5.27231 10.1538 4.5277 10.1538 3.88585 10.1538H3.84585C3.15662 10.1538 2.57816 10.16 2.08339 10.3532C1.62862 10.5305 1.20462 10.8861 0.892625 11.7034C0.848884 11.8177 0.761519 11.91 0.649747 11.9599C0.537976 12.0098 0.410954 12.0133 0.296625 11.9695C0.182297 11.9258 0.0900263 11.8384 0.0401128 11.7267C-0.00980069 11.6149 -0.0132688 11.4879 0.0304715 11.3735C0.423087 10.3446 1.02124 9.77722 1.74739 9.49292C2.42001 9.23076 3.16462 9.23076 3.80585 9.23076H3.84585C4.53508 9.23076 5.11354 9.22461 5.60831 9.03138C6.0637 8.85415 6.4877 8.49845 6.7997 7.68122C6.84338 7.56691 6.93067 7.47463 7.04237 7.42466C7.15408 7.37469 7.28106 7.37175 7.39539 7.41538ZM7.19847 0H9.72585C10.4231 0 10.9929 3.35276e-08 11.4428 0.0603077C11.9129 0.123692 12.3203 0.260307 12.6458 0.585846C12.9708 0.911384 13.1074 1.31815 13.1708 1.78892C13.2311 2.23815 13.2311 2.808 13.2311 3.50584V4.80246C13.2311 5.49969 13.2311 6.06892 13.1708 6.51938C13.108 6.98892 12.9708 7.3963 12.6458 7.72184C12.3209 8.04738 11.9129 8.18399 11.4428 8.24738C10.9929 8.30769 10.4231 8.30769 9.72585 8.30769H8.76893C8.64652 8.30769 8.52912 8.25906 8.44257 8.1725C8.35601 8.08595 8.30739 7.96856 8.30739 7.84615C8.30739 7.72374 8.35601 7.60635 8.44257 7.51979C8.52912 7.43324 8.64652 7.38461 8.76893 7.38461H9.69262C10.4311 7.38461 10.9388 7.38338 11.3197 7.3323C11.6871 7.28307 11.8674 7.19446 11.9929 7.06892C12.1185 6.94399 12.2065 6.76369 12.2563 6.39569C12.3074 6.01476 12.3086 5.50769 12.3086 4.76923V3.53846C12.3086 2.8 12.3074 2.29292 12.2563 1.912C12.2071 1.544 12.1185 1.36431 11.9929 1.23877C11.8674 1.11323 11.6871 1.02461 11.3197 0.975384C10.9382 0.924307 10.4311 0.923076 9.69323 0.923076H7.2317C6.49324 0.923076 5.98554 0.924307 5.60462 0.975384C5.23724 1.02461 5.05693 1.11323 4.93139 1.23877C4.82431 1.34585 4.74554 1.49169 4.69385 1.75569C4.6397 2.03261 4.62185 2.4 4.61754 2.92677C4.61706 2.98738 4.60464 3.0473 4.581 3.10311C4.55736 3.15892 4.52295 3.20953 4.47975 3.25204C4.43655 3.29456 4.3854 3.32815 4.32922 3.35089C4.27304 3.37364 4.21292 3.3851 4.15231 3.38461C4.0917 3.38413 4.03178 3.37171 3.97597 3.34807C3.92016 3.32442 3.86955 3.29002 3.82704 3.24682C3.78452 3.20362 3.75093 3.15247 3.72819 3.09629C3.70544 3.0401 3.69398 2.97999 3.69447 2.91938C3.69878 2.39569 3.71539 1.94892 3.78801 1.57784C3.86308 1.19446 4.00401 0.860307 4.27847 0.585846C4.60462 0.260307 5.01139 0.123692 5.48154 0.0603077C5.93139 3.35276e-08 6.50124 0 7.19847 0Z" fill="#121212"></path><path fillRule="evenodd" clipRule="evenodd" d="M3.84564 5.23126C3.56002 5.23126 3.2861 5.34473 3.08414 5.54669C2.88218 5.74865 2.76872 6.02257 2.76872 6.30819C2.76872 6.5938 2.88218 6.86772 3.08414 7.06969C3.2861 7.27165 3.56002 7.38511 3.84564 7.38511C4.13126 7.38511 4.40518 7.27165 4.60714 7.06969C4.8091 6.86772 4.92256 6.5938 4.92256 6.30819C4.92256 6.02257 4.8091 5.74865 4.60714 5.54669C4.40518 5.34473 4.13126 5.23126 3.84564 5.23126ZM1.84564 6.30819C1.84564 5.77775 2.05636 5.26905 2.43143 4.89397C2.8065 4.5189 3.31521 4.30819 3.84564 4.30819C4.37607 4.30819 4.88478 4.5189 5.25985 4.89397C5.63492 5.26905 5.84564 5.77775 5.84564 6.30819C5.84564 6.83862 5.63492 7.34733 5.25985 7.7224C4.88478 8.09747 4.37607 8.30818 3.84564 8.30818C3.31521 8.30818 2.8065 8.09747 2.43143 7.7224C2.05636 7.34733 1.84564 6.83862 1.84564 6.30819ZM6.15333 2.92357C6.15333 2.80117 6.20196 2.68377 6.28851 2.59722C6.37507 2.51066 6.49246 2.46204 6.61487 2.46204H10.3072C10.4296 2.46204 10.547 2.51066 10.6335 2.59722C10.7201 2.68377 10.7687 2.80117 10.7687 2.92357C10.7687 3.04598 10.7201 3.16338 10.6335 3.24993C10.547 3.33649 10.4296 3.38511 10.3072 3.38511H6.61487C6.49246 3.38511 6.37507 3.33649 6.28851 3.24993C6.20196 3.16338 6.15333 3.04598 6.15333 2.92357ZM7.99948 5.38511C7.99948 5.2627 8.04811 5.14531 8.13466 5.05875C8.22122 4.9722 8.33861 4.92357 8.46102 4.92357H10.3072C10.4296 4.92357 10.547 4.9722 10.6335 5.05875C10.7201 5.14531 10.7687 5.2627 10.7687 5.38511C10.7687 5.50752 10.7201 5.62491 10.6335 5.71147C10.547 5.79802 10.4296 5.84665 10.3072 5.84665H8.46102C8.33861 5.84665 8.22122 5.79802 8.13466 5.71147C8.04811 5.62491 7.99948 5.50752 7.99948 5.38511Z" fill="#121212"></path></svg>
     
-                      <span className="font-inter font-medium text-[13px] text-[#030711] opacity-80">{selectedReport?.school_association}</span>
+                      <span className="font-inter font-medium text-[13px] text-[#030711] opacity-80">{selectedReport?.school_association?.toString().trim() || "NA"}</span>
                     </div>
                     {selectedReport.date_of_assignment && (
                       <div className="flex items-center gap-2">
@@ -197,11 +201,13 @@ function ReturnCard({
                   </div>
                 </div>
     
+                {/* Scrollable area: ratings + body scroll together so the footer stays visible */}
+                <div className="flex-1 min-h-0 overflow-y-auto">
                 {/* Score + Ratings */}
                 {ReportDetails()}
-    
-                {/* Scrollable body */}
-                <div className="flex-1 overflow-y-auto px-7 pb-6 flex flex-col gap-7">
+
+                {/* Body */}
+                <div className="px-7 pb-6 flex flex-col gap-7">
                   {/* Written Review */}
                   <div className="flex flex-col gap-3">
                     <div className="flex items-center gap-2">
@@ -245,7 +251,11 @@ function ReturnCard({
                       /> : ""}
                   </div>
                 </div>
-    
+                </div>
+
+                {/* Feature 2.3: published but not yet counted - admin-visible with a safe retry */}
+                <RatingUpdatePanel report={selectedReport} setSelectedReport={setSelectedReport} onRatingsCounted={onRatingsCounted} />
+
                 {/* Footer actions */}
                 {selectedReport.status == 1 && !selectedReport.feedback_only &&
                   <div className="px-5 py-[17px] border-t border-[#F0F0F0] bg-white flex items-center gap-3">
@@ -253,7 +263,8 @@ function ReturnCard({
                       onClick={(e) => { handleApproveReport(Number(selectedReport.id), e);
                         
                        }}
-                      disabled={loadingAction === `approve-${selectedReport.id}`}
+                      disabled={loadingAction === `approve-${selectedReport.id}` || isLegacyReportBlocked(selectedReport as any)}
+                      title={isLegacyReportBlocked(selectedReport as any) ? LEGACY_APPROVAL_PAUSED_TOOLTIP : undefined}
                       className="cursor-pointer flex-1 flex items-center justify-center gap-2.5 py-3.5 rounded-lg border border-[#BDF7D3] bg-[#DDFCE9] hover:opacity-90 disabled:opacity-60 transition-opacity"
                     >
                       {loadingAction === `approve-${selectedReport.id}` ? (

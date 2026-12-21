@@ -1,28 +1,72 @@
 import { supabase } from "@/lib/supabase";
 import { openai } from "@/lib/openai";
+import { getOpenAIModel } from "@/lib/openaiModel";
+import { SUMMARY_REPORT_LIMIT } from "@/lib/ratingSummaries";
 import { ObjectType } from "./types";
 
+// The columns the analytics calculation needs.
+export const TEACHER_ANALYTICS_COLUMNS =
+  "total_reports,rating_review_count,high_risk_reports,avg_rating,ai_summary,return_to_teacher_percentage,teacher_yes,teacher_no,teacher_maybe";
+
+export type TeacherAnalyticsRow = {
+  total_reports: number | null;
+  rating_review_count: number | null;
+  high_risk_reports: number | null;
+  avg_rating: number | null;
+  ai_summary: string | null;
+  return_to_teacher_percentage: number | null;
+  teacher_yes: number | null;
+  teacher_no: number | null;
+  teacher_maybe: number | null;
+} | null;
+
+// Reads the teacher's current analytics. A failed read THROWS: it must never be
+// mistaken for "no teacher row / first report", which would overwrite the
+// teacher's real counters. A genuinely missing row is NOT an error
+// (maybeSingle() returns data: null without one) and is returned as null, so a
+// dangling teacher reference behaves exactly as before.
+export async function readTeacherAnalytics(teacherId: number | string): Promise<TeacherAnalyticsRow> {
+  const { data, error } = await supabase
+    .from("teachers")
+    .select(TEACHER_ANALYTICS_COLUMNS)
+    .eq("id", teacherId)
+    .maybeSingle();
+
+  if (error) {
+    throw new Error(`Could not read teacher analytics for teacher ${teacherId}: ${error.message}`);
+  }
+  return data as TeacherAnalyticsRow;
+}
+
+// `preloaded` lets the caller read the teacher BEFORE it changes anything else
+// (publishReport does this so a failed teacher read is found before the school
+// counters move). It is wrapped so "not supplied" can be told apart from
+// "supplied, and the row does not exist" (analytics: null).
 export async function updateTeacherAnalytics(
-  report: ObjectType
+  report: ObjectType,
+  preloaded?: { analytics: TeacherAnalyticsRow }
 ) {
   if (!report.teacher_id) return;
 
   const teacherId = report.teacher_id;
   let risk = "N/A";
 
-  const { data: analytics } = await supabase
-    .from("teachers")
-    .select("total_reports,high_risk_reports,avg_rating,ai_summary,return_to_teacher_percentage,teacher_yes,teacher_no,teacher_maybe")
-    .eq("id", teacherId)
-    .maybeSingle();
+  const analytics = preloaded ? preloaded.analytics : await readTeacherAnalytics(teacherId);
 
   const currentReports = analytics?.total_reports || 0;
   const currentAvg = analytics?.avg_rating || 0;
 
   const totalReports = currentReports + 1;
 
+  // Feature 2.3: total_reports also counts new-format (version 2) reports,
+  // which never touch avg_rating. avg_rating is weighted only by the number of
+  // legacy reports behind it. Until the first new-format report exists
+  // rating_review_count is 0 and this is exactly the original calculation.
+  const newFormatCount = Number(analytics?.rating_review_count || 0);
+  const legacyReports = Math.max(0, currentReports - newFormatCount);
 
-  let highRiskReports =
+
+  const highRiskReports =
     (analytics?.high_risk_reports || 0) +
     (report.return_to_teacher === 2 ? 1 : 0);
 
@@ -37,8 +81,8 @@ export async function updateTeacherAnalytics(
 
   const avgRating = Number(
     (
-      (currentAvg * currentReports + newRating) /
-      totalReports
+      (currentAvg * legacyReports + newRating) /
+      (legacyReports + 1)
     ).toFixed(2)
   );
 
@@ -50,6 +94,10 @@ export async function updateTeacherAnalytics(
   } else {
     risk = "High";
   }
+
+  // Once new-format ratings exist, risk belongs to the new two-decimal Teacher
+  // Rating (apply_report_aggregates) and is left alone here.
+  const riskUpdate = newFormatCount === 0 ? { risk } : {};
 
   // =========================
   // RETURN TO TEACHER %
@@ -72,7 +120,11 @@ export async function updateTeacherAnalytics(
       newReturnScore) /
     totalReports;
 
-  // Generate summary on first report and every 5 reports thereafter
+  // Generate summary on first report and every 5 reports thereafter. The
+  // summary is optional: no feedback text, or a failure while generating it,
+  // only means ai_summary is left as it was. The required analytics below are
+  // always written.
+  let summaryUpdate: { ai_summary: string | null } | null = null;
 
   if (
     totalReports === 1 ||
@@ -80,7 +132,7 @@ export async function updateTeacherAnalytics(
   ) {
     try {
 
-      const { data: recentReports, error: reportsError } =
+      const { data: recentReports } =
         await supabase
           .from("reports")
           .select(
@@ -92,7 +144,7 @@ export async function updateTeacherAnalytics(
           .order("created_at", {
             ascending: false,
           })
-          .limit(5);
+          .limit(SUMMARY_REPORT_LIMIT);
 
 
 
@@ -111,15 +163,12 @@ export async function updateTeacherAnalytics(
           .filter(Boolean)
           .join("\n\n") || "";
 
-      if (!feedbackText.trim()) {
-        return;
-      }
+      if (feedbackText.trim()) {
+        const response =
+          await openai.responses.create({
+            model: getOpenAIModel(),
 
-      const response =
-        await openai.responses.create({
-          model: "gpt-5-mini",
-
-          input: `
+            input: `
 Generate a concise administrator-facing teacher risk summary.
 
 Statistics:
@@ -147,69 +196,50 @@ Return JSON only:
   "summary": ""
 }
 `
-        });
+          });
 
-      const result = JSON.parse(
-        response.output_text
-      );
+        const result = JSON.parse(
+          response.output_text
+        );
 
-      await supabase
-        .from("teachers")
-        .update({
-          ai_summary: result.summary || null,
-          total_reports: totalReports,
-          high_risk_reports: highRiskReports,
-          high_risk_percentage:
-            (highRiskReports / totalReports) * 100,
-          avg_rating: avgRating,
-          risk,
-          return_to_teacher_percentage: returnToTeacherPercentage,
-          teacher_yes:
-            (analytics?.teacher_yes || 0) +
-            (report.return_to_teacher === 1 ? 1 : 0),
-
-          teacher_no:
-            (analytics?.teacher_no || 0) +
-            (report.return_to_teacher === 2 ? 1 : 0),
-
-          teacher_maybe:
-            (analytics?.teacher_maybe || 0) +
-            (report.return_to_teacher === 3 ? 1 : 0),
-        })
-        .eq("id", teacherId)
-
-      console.log(
-        `Teacher summary updated for ${teacherId}`
-      );
+        summaryUpdate = { ai_summary: result.summary || null };
+      }
     } catch (error) {
       console.error(
         "Teacher summary generation failed:",
         error
       );
     }
-  } else {
-    await supabase
-      .from("teachers")
-      .update({
-        total_reports: totalReports,
-        high_risk_reports: highRiskReports,
-        high_risk_percentage:
-          (highRiskReports / totalReports) * 100,
-        avg_rating: avgRating,
-        risk,
-        return_to_teacher_percentage: returnToTeacherPercentage,
-        teacher_yes:
-          (analytics?.teacher_yes || 0) +
-          (report.return_to_teacher === 1 ? 1 : 0),
+  }
 
-        teacher_no:
-          (analytics?.teacher_no || 0) +
-          (report.return_to_teacher === 2 ? 1 : 0),
+  await supabase
+    .from("teachers")
+    .update({
+      ...(summaryUpdate ?? {}),
+      total_reports: totalReports,
+      high_risk_reports: highRiskReports,
+      high_risk_percentage:
+        (highRiskReports / totalReports) * 100,
+      avg_rating: avgRating,
+      ...riskUpdate,
+      return_to_teacher_percentage: returnToTeacherPercentage,
+      teacher_yes:
+        (analytics?.teacher_yes || 0) +
+        (report.return_to_teacher === 1 ? 1 : 0),
 
-        teacher_maybe:
-          (analytics?.teacher_maybe || 0) +
-          (report.return_to_teacher === 3 ? 1 : 0),
-      })
-      .eq("id", teacherId);
+      teacher_no:
+        (analytics?.teacher_no || 0) +
+        (report.return_to_teacher === 2 ? 1 : 0),
+
+      teacher_maybe:
+        (analytics?.teacher_maybe || 0) +
+        (report.return_to_teacher === 3 ? 1 : 0),
+    })
+    .eq("id", teacherId);
+
+  if (summaryUpdate) {
+    console.log(
+      `Teacher summary updated for ${teacherId}`
+    );
   }
 }

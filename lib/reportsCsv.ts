@@ -2,6 +2,14 @@
 // embedded `schools(city, state)` record). Shared by the export, export-all
 // and export-record routes so all three downloads have the same layout.
 
+// One review's Teacher / School Rating is an exact multiple of 0.2, so one
+// decimal shows it exactly (same rule as formatReviewRating in reviewQuestions).
+function formatReviewRating(value: number | string | null | undefined): string {
+  if (value === null || value === undefined || value === "") return "";
+  const n = typeof value === "string" ? Number(value) : value;
+  return Number.isFinite(n) ? n.toFixed(1) : "";
+}
+
 type ReportRow = Record<string, unknown> & {
   schools?: { city: string | null; state: string | null } | null;
 };
@@ -117,17 +125,48 @@ const COLUMNS: (Column & { keys: string[] })[] = [
   { header: "Sentiments", keys: ["sentiments"], value: field("sentiments") },
   { header: "AI Sentiment", keys: ["AI_sentiment"], value: field("AI_sentiment") },
   { header: "AI Risk Level", keys: ["AI_riskLevel"], value: field("AI_riskLevel") },
-  { header: "AI Teacher Strengths", keys: ["AI_teacherStrength"], value: field("AI_teacherStrength") },
-  { header: "AI Teacher Issues", keys: ["AI_teacherIssues"], value: field("AI_teacherIssues") },
-  { header: "AI School Strengths", keys: ["AI_schoolStrength"], value: field("AI_schoolStrength") },
-  { header: "AI School Issues", keys: ["AI_schoolIssues"], value: field("AI_schoolIssues") },
 
   { header: "School ID", keys: ["school_id"], value: field("school_id") },
   { header: "Teacher ID", keys: ["teacher_id"], value: field("teacher_id") },
   { header: "User ID", keys: ["user_id"], value: field("user_id") },
+
+  // Feature 2.3 (new review questions). Appended at the end so every existing
+  // column keeps its position. Blank for reports submitted before the new
+  // questions existed (and the legacy rating columns above are blank for new
+  // reports).
+  { header: "Classroom Behavior - Teacher (1-5)", keys: ["rating_classroom_behavior"], value: field("rating_classroom_behavior") },
+  { header: "Lesson Preparedness - Teacher (1-5)", keys: ["rating_lesson_preparedness"], value: field("rating_lesson_preparedness") },
+  { header: "Classroom Management - Teacher (1-5)", keys: ["rating_classroom_management"], value: field("rating_classroom_management") },
+  { header: "Classroom Tidiness - Teacher (1-5)", keys: ["rating_classroom_tidiness"], value: field("rating_classroom_tidiness") },
+  { header: "Student Engagement - Teacher (1-5)", keys: ["rating_student_engagement"], value: field("rating_student_engagement") },
+  { header: "Staff Friendliness - School (1-5)", keys: ["rating_staff_friendliness"], value: field("rating_staff_friendliness") },
+  { header: "School Cleanliness - School (1-5)", keys: ["rating_school_cleanliness"], value: field("rating_school_cleanliness") },
+  { header: "Support Level - School (1-5)", keys: ["rating_support_level"], value: field("rating_support_level") },
+  { header: "School Leadership - School (1-5)", keys: ["rating_school_leadership"], value: field("rating_school_leadership") },
+  { header: "Welcoming School Environment - School (1-5)", keys: ["rating_welcoming_school_environment"], value: field("rating_welcoming_school_environment") },
+  { header: "Teacher Rating", keys: ["rating_teacher_average"], value: (r) => formatReviewRating(r.rating_teacher_average as number | string | null) },
+  { header: "School Rating", keys: ["rating_school_average"], value: (r) => formatReviewRating(r.rating_school_average as number | string | null) },
 ];
 
-const KNOWN_KEYS = new Set(["schools", ...COLUMNS.flatMap((c) => c.keys)]);
+// Internal bookkeeping columns: known (so they are not auto-appended as extra
+// columns) but never exported. The four AI strengths / issues lists are stored
+// with each report but are deliberately not part of the export.
+const INTERNAL_KEYS = [
+  "AI_teacherStrength",
+  "AI_teacherIssues",
+  "AI_schoolStrength",
+  "AI_schoolIssues",
+  "rating_version",
+  "rating_aggregated_at",
+  "rating_aggregation_attempts",
+  "rating_aggregation_last_attempt_at",
+];
+
+const KNOWN_KEYS = new Set([
+  "schools",
+  ...INTERNAL_KEYS,
+  ...COLUMNS.flatMap((c) => c.keys),
+]);
 
 // "some_column" / "someColumn" -> "Some Column", for columns added to the
 // table later that don't have a label above yet.

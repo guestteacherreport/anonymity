@@ -1,12 +1,16 @@
 "use client";
 
 import Link from "next/link";
+import { aggregateRatingText, aggregateRatingValue, aggregateReviewCount, earlierReviewsText, hasNewRatings } from "@/lib/reviewQuestions";
 import Header from "../components/Header";
 import Footer from "../components/Footer";
-import { useEffect, useState } from "react";
-import { ChevronLeftIcon, ChevronRightIcon, SchoolIcon } from "@/lib/icons";
+import BrowseListFallback from "../components/BrowseListFallback";
+import { Suspense } from "react";
+import Pagination from "../components/Pagination";
+import { SchoolIcon } from "@/lib/icons";
 import { ObjectType } from "@/lib/types";
-import { useDebounce } from "@/lib/useDebounce";
+import { useBrowseList } from "@/lib/useBrowseList";
+import { detailHref, type BrowseState } from "@/lib/browseList";
 
 const SearchIcon = () => (
   <svg width="18" height="18" viewBox="0 0 18 18" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -94,6 +98,9 @@ interface Teacher {
   subject: string;
   risk: string;
   avg_rating: number;
+  display_avg_rating?: number | null;
+  rating_avg?: number | null;
+  rating_review_count?: number | null;
   return_to_teacher_percentage: number;
   total_reports: number;
 }
@@ -165,8 +172,8 @@ function getSentimentStyle(sentiment: SentimentType) {
   }
 }
 
-function TeacherCard({ teacher }: { teacher: Teacher }) {
-  const ratingColor = getRatingColor(teacher.avg_rating);
+function TeacherCard({ teacher, listState, onNavigate }: { teacher: Teacher; listState: BrowseState; onNavigate: () => void }) {
+  const ratingColor = getRatingColor(aggregateRatingValue(teacher as any) ?? 0);
   const teacherRatingColor = getRatingColor(teacher.return_to_teacher_percentage);
   const sentimentStyle = getSentimentStyle(teacher?.risk == "High" ? "Negative" : teacher?.risk == "Low" ? "Positive" : "Neutral");
 
@@ -177,7 +184,7 @@ function TeacherCard({ teacher }: { teacher: Teacher }) {
           <div className="flex flex-row sm:items-start gap-2 sm:gap-3">
             <div className="flex flex-col gap-2 sm:gap-3 flex-1 min-w-0">
               <h3 className="text-[#121212] font-[Inter] text-sm sm:text-base font-bold leading-5">{teacher.name}</h3>
-              <Link href={`/school/${teacher.school_id}`} className="flex items-center gap-1.5 opacity-80">
+              <Link href={`/school/${teacher.school_id}`} onClick={onNavigate} className="flex items-center gap-1.5 opacity-80">
                 <SchoolIcon />
                 <span className="font-[Outfit] text-xs text-[#414141]">
                   {teacher?.schools.school_name}
@@ -198,8 +205,8 @@ function TeacherCard({ teacher }: { teacher: Teacher }) {
             <div className="flex flex-col flex-1 p-2 sm:p-2.5 rounded-[8px_8px_0_8px] bg-white">
               <span className="text-[#434654] font-[Inter] text-xs font-normal leading-[13px] sm:leading-[15px] opacity-80">Avg Rating</span>
               <div className="flex justify-left items-center gap-1 mt-1">
-                <span className="font-[Inter] text-base sm:text-lg font-semibold leading-6 sm:leading-7" style={{ color: teacher.total_reports ? ratingColor : "" }}>
-                  {teacher.total_reports ? (teacher.avg_rating ?? "0") : "N/A"}
+                <span className="font-[Inter] text-base sm:text-lg font-semibold leading-6 sm:leading-7" style={{ color: aggregateReviewCount(teacher as any) ? ratingColor : "" }}>
+                  {aggregateReviewCount(teacher as any) ? aggregateRatingText(teacher as any, "0") : "N/A"}
                 </span>
                 {teacher.total_reports ? <div className="hidden sm:flex">
                   <StarOutlineIcon color={ratingColor} />
@@ -215,10 +222,13 @@ function TeacherCard({ teacher }: { teacher: Teacher }) {
             </div>
             <div className="w-px h-[52px] bg-[#DADADA] opacity-40 flex-shrink-0" />
             <div className="flex flex-col flex-1 p-2 sm:p-2.5 rounded-lg bg-white">
-              <span className="text-[#434654] font-[Inter] text-xs font-normal leading-[13px] sm:leading-[15px] tracking-[-0.5px] opacity-80">Reviews</span>
-              <span className="text-[#191C1D] font-[Inter] text-base sm:text-lg font-semibold leading-6 sm:leading-7 mt-1">{teacher.total_reports || "0"}</span>
+              <span className="text-[#434654] font-[Inter] text-xs font-normal leading-[13px] sm:leading-[15px] tracking-[-0.5px] opacity-80">{hasNewRatings(teacher as any) ? "New reviews" : "Reviews"}</span>
+              <span className="text-[#191C1D] font-[Inter] text-base sm:text-lg font-semibold leading-6 sm:leading-7 mt-1">{aggregateReviewCount(teacher as any) || "0"}</span>
             </div>
           </div>
+          {earlierReviewsText(teacher as any, "teacher") && (
+            <p className="text-[#434654] font-[Inter] text-xs font-normal leading-[15px] opacity-80">{earlierReviewsText(teacher as any, "teacher")}</p>
+          )}
 
           <div className="h-px w-full bg-[#DADADA] opacity-40" />
 
@@ -232,7 +242,8 @@ function TeacherCard({ teacher }: { teacher: Teacher }) {
 
         <div className="flex items-center gap-2 mt-auto">
           <Link
-            href={`/teacher/${teacher.id}`}
+            href={detailHref(`/teacher/${teacher.id}`, listState)}
+            onClick={onNavigate}
             className="flex flex-1 items-center justify-center gap-2 py-2 sm:py-2.5 px-4 sm:px-6 rounded-md bg-[#0171F9] text-white font-[Inter] text-xs sm:text-sm font-medium leading-6 hover:bg-blue-700 transition-colors cursor-pointer"
           >
             View Details
@@ -251,96 +262,23 @@ function TeacherCard({ teacher }: { teacher: Teacher }) {
 
 const subjectOptions = ["Math", "Science", "English", "History", "Physical Education", "Arts", "Special Education"];
 
-export default function BrowseTeacherPage() {
-  const [fetchedTeachers, setFetchedTeachers] = useState<Teacher[]>([]);
-  const [currentPage, setCurrentPage] = useState(1);
-  const [totalPages, setTotalPages] = useState(0);
-  const [searchInput, setSearchInput] = useState<ObjectType>({});
-  const [filters, setFilters] = useState<ObjectType>({});
-  const [loading, setLoading] = useState<boolean>(true);
-  const [firstLoad, setFirstLoad] = useState<boolean>(true);
-  const [searchingLoad, setSearchingLoad] = useState<boolean>(false);
-  const [pageLoading, setPageLoading] = useState<boolean>(false);
+// The list's page, page size, search and filters live in the URL (see
+// lib/useBrowseList.ts), so Back from a teacher, a refresh or a shared link
+// all return to the same place.
+function BrowseTeacherContent() {
+  const list = useBrowseList<Teacher>({
+    kind: "teacher",
+    endpoint: "/api/browse-teachers",
+    resultKey: "teachers",
+    searchParam: "searchByTeacher",
+  });
+  const { state, items: fetchedTeachers, initialLoading, refreshing } = list;
+  const currentPage = state.page;
 
-  const debouncedFilters = useDebounce(filters, 1000);
-
-  const loadTeachers = async () => {
-    try {
-      if (firstLoad) {
-        setLoading(true);
-      }
-
-      const params = new URLSearchParams({
-        page: String(currentPage),
-        limit: "10",
-        location: filters.location || "",
-      });
-
-      filters.subject?.forEach((s: string) => {
-        params.append("subject", s);
-      });
-
-      filters.rating?.forEach((r: string) => {
-        params.append("rating", r);
-      });
-
-      if (searchInput?.teacher_name?.trim()) {
-        params.append("searchByTeacher", searchInput.teacher_name.trim());
-      }
-
-      if (searchInput?.school_name?.trim()) {
-        params.append("searchBySchool", searchInput.school_name.trim());
-      }
-
-      const response = await fetch(
-        `/api/browse-teachers?${params.toString()}`
-      );
-
-      if (!response.ok) {
-        throw new Error("Failed to fetch teachers");
-      }
-
-      const result = await response.json();
-
-      setFetchedTeachers(result?.teachers || []);
-      setTotalPages(result?.pagination?.totalPages || 0);
-      setFirstLoad(false);
-    } catch (err) {
-      console.error("Error loading teachers:", err);
-      setLoading(false);
-      setPageLoading(false);
-      setFirstLoad(false);
-      setSearchingLoad(false);
-    } finally {
-      setLoading(false);
-      setFirstLoad(false);
-      setPageLoading(false);
-      setSearchingLoad(false);
-    }
-  };
-
-  useEffect(() => {
-    setLoading(true);
-    if (currentPage !== 1) {
-      setCurrentPage(1);
-    } else {
-      loadTeachers();
-    }
-  }, [debouncedFilters]);
-
-  useEffect(() => {
-    if (!searchingLoad) {
-      loadTeachers();
-      setPageLoading(true);
-    }
-  }, [currentPage]);
-
-  useEffect(() => {
-    if (searchingLoad) {
-      loadTeachers();
-      setLoading(true);
-    }
-  }, [searchingLoad]);
+  const hasFilters = !!(state.q || state.location || state.ratings.length);
+  // Skeleton on the first load and whenever there is nothing to dim yet.
+  const loading = initialLoading || (refreshing && fetchedTeachers.length === 0);
+  const pageLoading = refreshing && !initialLoading;
 
   return (
     <div className="min-h-screen bg-[#F8FAFE] flex flex-col">
@@ -363,8 +301,15 @@ export default function BrowseTeacherPage() {
                 <SearchIcon />
                 <input
                   type="text"
-                  value={searchInput?.teacher_name || ""}
-                  onChange={(e) => { setSearchInput({ ...searchInput, teacher_name: e.target.value }); }}
+                  value={list.searchInput}
+                  onChange={(e) => list.onSearchChange(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      list.submitSearch();
+                    }
+                  }}
+                  aria-label="Search by Teacher Name"
                   placeholder="Search by Teacher Name..."
                   className="flex-1 bg-transparent text-[#737685] font-[Inter] text-xs sm:text-base font-normal outline-none placeholder:text-[#737685] min-w-0"
                 />
@@ -379,11 +324,8 @@ export default function BrowseTeacherPage() {
                   className="flex-1 bg-transparent text-[#737685] font-[Inter] text-xs sm:text-base font-normal outline-none placeholder:text-[#737685] min-w-0"
                 />
               </div> */}
-              <button disabled={searchingLoad} onClick={() => {
-                setSearchingLoad(true);
-                setCurrentPage(1);
-              }} className="flex-shrink-0 h-12 sm:h-[54px] px-6 sm:px-11 bg-[#0171F9] text-white font-[Inter] text-xs sm:text-sm font-semibold leading-5 rounded-lg hover:bg-blue-700 transition-colors cursor-pointer whitespace-nowrap">
-                {searchingLoad ? "Searching..." : "Search"}
+              <button type="button" onClick={list.submitSearch} className="flex-shrink-0 h-12 sm:h-[54px] px-6 sm:px-11 bg-[#0171F9] text-white font-[Inter] text-xs sm:text-sm font-semibold leading-5 rounded-lg hover:bg-blue-700 transition-colors cursor-pointer whitespace-nowrap">
+                Search
               </button>
             </div>
           </div>
@@ -398,14 +340,8 @@ export default function BrowseTeacherPage() {
               <div className="bg-white rounded-xl shadow-[0_4px_6px_-1px_rgba(0,0,0,0.10)] p-4 sm:p-6 min-h-[500px]">
                 <div className="flex items-end justify-between mb-5 sm:mb-7">
                   <span className="font-[Outfit] text-lg font-medium leading-5 text-black">Filter</span>
-                  {Object.values(filters).some((value) => {
-                    if (Array.isArray(value)) return value.length > 0;
-                    return !!value;
-                  }) &&
-                    <button onClick={() => {
-                      setFilters({})
-                      setSearchInput({})
-                    }} className="font-[Outfit] text-sm font-medium leading-5 text-[#0171F9] hover:underline cursor-pointer">
+                  {hasFilters &&
+                    <button onClick={list.clearAll} className="font-[Outfit] text-sm font-medium leading-5 text-[#0171F9] hover:underline cursor-pointer">
                       Clear all
                     </button>}
                 </div>
@@ -420,9 +356,15 @@ export default function BrowseTeacherPage() {
 
                     <input
                       type="text"
-                      onChange={(e) => setFilters({ ...filters, ["location"]: e.target.value })}
+                      onChange={(e) => list.onLocationChange(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                          e.preventDefault();
+                          list.submitSearch();
+                        }
+                      }}
                       placeholder="City or Zip Code"
-                      value={filters?.location || ""}
+                      value={list.locationInput}
                       className="ml-1 w-full bg-transparent outline-none border-none font-[Inter] text-xs font-normal text-[#121212] placeholder:text-[#6B7280]"
                     />
                   </div>
@@ -487,21 +429,14 @@ export default function BrowseTeacherPage() {
                       >
                         <input
                           type="checkbox"
-                          checked={(filters.rating || []).includes(item.value)}
+                          checked={state.ratings.includes(item.value)}
                           onChange={(e) => {
-                            if (e.target.checked) {
-                              setFilters((prev: any) => ({
-                                ...prev,
-                                rating: [...(prev.rating || []), item.value],
-                              }));
-                            } else {
-                              setFilters((prev: any) => ({
-                                ...prev,
-                                rating: (prev.rating || []).filter(
-                                  (rating: string) => rating !== item.value
-                                ),
-                              }));
-                            }
+                            list.update({
+                              ratings: e.target.checked
+                                ? [...state.ratings, item.value]
+                                : state.ratings.filter((rating: number) => rating !== item.value),
+                              page: 1,
+                            });
                           }}
                           className="peer sr-only"
                         />
@@ -561,68 +496,32 @@ export default function BrowseTeacherPage() {
               </div>
               : ""}
             {!loading && fetchedTeachers.length === 0 && (
-              <NoTeachersFound
-                onReset={() => {
-                  setFilters({});
-                  setSearchInput({});
-                }}
-              />
+              <NoTeachersFound onReset={list.clearAll} />
             )}
 
             {!loading && fetchedTeachers?.length > 0 &&
               <div className="flex flex-col w-full">
                 <div className="sm:min-h-[600px] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-2 gap-4 sm:gap-5 lg:gap-7 content-start w-full">
                   {fetchedTeachers.map((teacher: any, idx: number) => (
-                    <TeacherCard key={idx} teacher={teacher} />
+                    <TeacherCard key={teacher.id ?? idx} teacher={teacher} listState={state} onNavigate={list.saveScrollForReturn} />
                   ))}
                 </div>
 
-                <div className="flex items-center justify-center gap-3 mt-6 sm:mt-9 relative">
-                  <div className="flex items-center gap-1 sm:gap-2">
-                    <button onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                      disabled={currentPage === 1} className={`w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center rounded-md border border-[rgba(0,0,0,0.08)] disabled:cursor-not-allowed disabled:opacity-40 bg-white hover:bg-gray-50 transition-colors ${currentPage == 1 ? "" : "cursor-pointer"}`}>
-                      <ChevronLeftIcon />
-                    </button>
-                    {(() => {
-                      const pageWindow = 4;
-                      const startPage = Math.max(1, currentPage - Math.floor(pageWindow / 2));
-                      const endPage = Math.min(totalPages, startPage + pageWindow - 1);
-                      const adjustedStart = Math.max(1, endPage - pageWindow + 1);
-
-                      return Array.from(
-                        { length: Math.min(pageWindow, totalPages) },
-                        (_, i) => adjustedStart + i
-                      ).map((page) => (
-                        <button
-                          key={page}
-                          onClick={() => {
-                            setCurrentPage(page)
-                          }}
-                          className={`w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center rounded-md font-inter text-xs sm:text-sm font-medium transition-colors cursor-pointer ${page === currentPage
-                            ? "bg-[#0171F9] border border-[#0171F9] text-white"
-                            : "border border-[rgba(0,0,0,0.08)] bg-white text-[#0171F9] hover:bg-gray-50"
-                            }`}
-                        >
-                          {page}
-                        </button>
-                      ));
-                    })()}
-
-                    <button onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                      disabled={currentPage === totalPages}
-                      className="w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center rounded-md border border-[rgba(0,0,0,0.08)] bg-white hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer">
-                      <ChevronRightIcon />
-                    </button>
-                  </div>
-
-                  <div className="text-sm text-gray-500 absolute right-0">
-                    {pageLoading && (
-                      <div className="flex items-center gap-2">
-                        <div className="w-4 h-4 border-2 border-black border-t-white rounded-full animate-spin" />
-                        <span>Loading...</span>
-                      </div>
-                    )}
-                  </div>
+                <div className="relative flex items-center justify-center mt-6 sm:mt-9">
+                  {pageLoading && (
+                    <div className="absolute right-0 text-sm text-gray-500 flex items-center gap-2">
+                      <div className="w-4 h-4 border-2 border-black border-t-white rounded-full animate-spin" />
+                      <span>Loading...</span>
+                    </div>
+                  )}
+                  <Pagination
+                    label="Teachers pagination"
+                    page={currentPage}
+                    pageSize={state.pageSize}
+                    total={list.total}
+                    onPageChange={(page) => list.update({ page })}
+                    centered
+                  />
                 </div>
               </div>}
           </div>
@@ -631,5 +530,14 @@ export default function BrowseTeacherPage() {
 
       <Footer />
     </div>
+  );
+}
+
+// useSearchParams (the list state is read from the URL) needs a Suspense boundary.
+export default function BrowseTeacherPage() {
+  return (
+    <Suspense fallback={<BrowseListFallback title="Browse By Teacher Name" />}>
+      <BrowseTeacherContent />
+    </Suspense>
   );
 }

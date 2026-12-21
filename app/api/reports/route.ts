@@ -111,8 +111,8 @@ export async function GET(request: Request) {
       // real total so the client can move to the last valid page.
       if (error.code === RANGE_NOT_SATISFIABLE) {
         const { count: total, error: countError } = await applyFilters(
-          supabase.from("reports").select("id", { count: "exact", head: true })
-        );
+          supabase.from("reports").select("id", { count: "exact" })
+        ).limit(0);
 
         if (!countError) {
           return Response.json({

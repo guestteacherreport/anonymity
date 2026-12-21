@@ -1,14 +1,30 @@
 'use client';
 
-import RiskChart from "@/app/components/chart";
+import dynamic from "next/dynamic";
 import ViewReport from "@/app/components/ViewReport";
+import { ratingUpdateState } from "@/lib/reviewQuestions";
 import { colors, formatDate, getSentiment, getTeacherColor } from "@/lib/function";
 import { RatingBar, ScoreCircle, StarRating } from "@/lib/icons";
 import { DashboardStats, ObjectType, Report } from "@/lib/types";
 import { FEEDBACK_ONLY_LABEL, FEEDBACK_ONLY_STATUS_LABEL } from "@/lib/feedbackOnly";
+import { getRatingGroups } from "@/lib/reviewQuestions";
+import {
+  isLegacyPublishingPaused,
+  isLegacyReportBlocked,
+  LEGACY_APPROVAL_PAUSED_TOOLTIP,
+  LEGACY_PUBLISHING_PAUSED_LABEL,
+} from "@/lib/legacyReportGate";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import toast from "react-hot-toast";
+
+// chart.js is only needed once the stats arrive, so it is loaded on demand
+// instead of with the page. The placeholder has the chart's exact 180x180 box
+// so nothing moves when it is replaced.
+const RiskChart = dynamic(() => import("@/app/components/chart"), {
+  ssr: false,
+  loading: () => <div className="w-[180px] h-[180px]" aria-hidden />,
+});
 
 const EyeIcon = () => (
   <svg width="16" height="11" viewBox="0 0 16 11" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -134,6 +150,33 @@ export default function DashboardPage() {
         0
       ) / ratingItems.length;
 
+    // Feature 2.3: new-format reports show the two rating sections.
+    const ratingGroups = getRatingGroups(selectedReport as any);
+    if (ratingGroups) {
+      const sections = [
+        { title: "Teacher Rating", average: ratingGroups.teacherAverage ?? 0, items: ratingGroups.teacher },
+        { title: "School Rating", average: ratingGroups.schoolAverage ?? 0, items: ratingGroups.school },
+      ];
+      return (
+        <>
+          {sections.map((section) => (
+            <div key={section.title} className="px-7 py-6 flex items-start gap-8">
+              <div className="flex flex-col items-center gap-3 flex-shrink-0">
+                <ScoreCircle score={section.average} />
+                <StarRating count={section.average} />
+                <span className="font-outfit text-xs text-[#6B7280] -mt-1">{section.title}</span>
+              </div>
+              <div className="flex flex-col gap-[10px] flex-1">
+                {section.items.map((item) => (
+                  <RatingBar key={item.label} label={item.label} value={item.value} max={5} />
+                ))}
+              </div>
+            </div>
+          ))}
+        </>
+      );
+    }
+
     return (
       <>
         <div className="px-7 py-6 flex items-start gap-8">
@@ -161,16 +204,27 @@ export default function DashboardPage() {
     setLoadingAction(`approve-${reportId}`);
     try {
       const response = await fetch(`/api/reports/${reportId}/approve`, { method: "POST" });
-      if (!response.ok) throw new Error("Failed to approve report");
+      // The server explains refusals (for example a paused older-format
+      // report). "AGGREGATION_PENDING" means the report WAS approved and
+      // published and only its rating counts will be retried automatically.
+      const data = response.ok ? null : await response.json().catch(() => null);
+      if (!response.ok && data?.error !== "AGGREGATION_PENDING") {
+        throw new Error(data?.message || "Failed to approve report");
+      }
       setRecentReports(
         recentReports.map((r) =>
           r.id === reportId ? { ...r, status: 2 } : r
         )
       );
+      if (data?.error === "AGGREGATION_PENDING") {
+        toast(data.message, { duration: 7000 });
+      } else {
+        toast.success("Report request Approved!");
+      }
     } catch (err) {
       console.error("Error approving report:", err);
+      toast.error(err instanceof Error ? err.message : "Failed to approve report");
     } finally {
-      toast.success("Report request Approved!");
       setLoadingAction(null);
       setSelectedReport(null);
     }
@@ -199,12 +253,9 @@ export default function DashboardPage() {
   const fetchReports = async () => {
     setReportLoading(true);
     try {
-      const params = new URLSearchParams({
-        page: "1",
-        limit: "3"
-      });
-
-      const response = await fetch(`/api/reports?${params}`);
+      // Same 3 newest reports as /api/reports?page=1&limit=3, without the
+      // exact-total query this card never reads.
+      const response = await fetch("/api/admin/recent-reports");
 
       if (!response.ok) {
         throw new Error(`Failed to fetch reports: ${response.statusText}`);
@@ -635,7 +686,7 @@ export default function DashboardPage() {
                     </td>
                     <td className="px-2 sm:px-4 lg:px-5 py-2.5 sm:py-[17.5px] whitespace-nowrap">
                       <span className="inline-flex items-center px-1.5 sm:px-3 py-0.5 sm:py-1 rounded-md border border-[#EFF0F2] bg-[#F6F6F6] font-inter font-normal text-[12px] sm:text-sm text-[#030711]">
-                        {report.feedback_only ? FEEDBACK_ONLY_STATUS_LABEL : report.status == 1 ? "Pending" : report.status == 2 ? "Approved" : "Rejected"}
+                        {report.feedback_only ? FEEDBACK_ONLY_STATUS_LABEL : report.status == 1 ? "Pending" : report.status == 2 ? (isLegacyPublishingPaused(report) ? LEGACY_PUBLISHING_PAUSED_LABEL : ratingUpdateState(report as any) === "none" ? "Approved" : "Approved · Rating update needed") : "Rejected"}
                       </span>
                     </td>
                     <td className="px-2 sm:px-4 lg:px-5 py-2.5 sm:py-[17.5px] whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
@@ -645,7 +696,8 @@ export default function DashboardPage() {
                           <>
                             <button
                               onClick={(e) => handleApproveReport(report.id, e)}
-                              disabled={loadingAction === `approve-${report.id}`}
+                              disabled={loadingAction === `approve-${report.id}` || isLegacyReportBlocked(report)}
+                              title={isLegacyReportBlocked(report) ? LEGACY_APPROVAL_PAUSED_TOOLTIP : undefined}
                               className={`${loadingAction === `approve-${report.id}` ? "" : "cursor-pointer"} p-1 sm:p-2 rounded-md bg-[#D1FAE5] hover:opacity-80 disabled:opacity-60 transition-opacity flex items-center justify-center`}
                               aria-label="Approve"
                             >
@@ -703,6 +755,11 @@ export default function DashboardPage() {
             handleApproveReport={handleApproveReport}
             handleRejectReport={handleRejectReport}
             ReportDetails={ReportDetails}
+            onRatingsCounted={(reportId, countedAt) =>
+              setRecentReports((prev) =>
+                prev.map((r) => (Number(r.id) === reportId ? { ...r, rating_aggregated_at: countedAt } : r))
+              )
+            }
           />
         }
       </div>

@@ -56,6 +56,23 @@ export interface Report {
   staff_friendliness: number;
   school_cleanliness: number;
   support_level: number;
+  // Feature 2.3: version 1 = legacy five questions, 2 = ten new questions.
+  rating_version?: number;
+  rating_classroom_behavior?: number | null;
+  rating_lesson_preparedness?: number | null;
+  rating_classroom_management?: number | null;
+  rating_classroom_tidiness?: number | null;
+  rating_student_engagement?: number | null;
+  rating_staff_friendliness?: number | null;
+  rating_school_cleanliness?: number | null;
+  rating_support_level?: number | null;
+  rating_school_leadership?: number | null;
+  rating_welcoming_school_environment?: number | null;
+  rating_teacher_average?: number | string | null;
+  rating_school_average?: number | string | null;
+  rating_aggregated_at?: string | null;
+  rating_aggregation_attempts?: number | null;
+  rating_aggregation_last_attempt_at?: string | null;
   return_to_school: number;
   school_comment: string;
   return_to_teacher: number;

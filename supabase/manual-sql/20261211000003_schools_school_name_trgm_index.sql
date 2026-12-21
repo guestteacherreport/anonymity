@@ -1,0 +1,47 @@
+-- Trigram GIN index on schools.school_name so the school-name search in
+-- admin_search_teachers (ILIKE '%term%') uses an index instead of scanning all
+-- schools. Sandbox measurements (isolated PostgreSQL 17, 131,329 schools /
+-- 93,634 masked teachers, the approved index set: teachers (name, id) + this
+-- index only; the teachers.name trigram index is NOT present; median of 15):
+--   school-name half alone (select id from schools where school_name ilike ..):
+--     '%lincoln%'    627 rows    98 ms sequential scan -> 2.3 ms
+--     '%elementary%' 32,506 rows 96 ms sequential scan -> 37 ms
+--   end-to-end admin_search_teachers, first page:
+--     school 'lincoln' 94 ms -> 63 ms;  'central' 93 ms -> 65 ms;
+--     'elementary' 110 ms -> 108 ms (broad terms gain little)
+--     teacher-name 'abc' 122 ms -> 56 ms;  no match 131 ms -> 62 ms
+--   Searches of 2 characters, and the teacher-name half of any search, still
+--   scan sequentially (no trigram index on teachers.name): about 100-170 ms.
+-- Sandbox figures with masked names, not production guarantees. Index size
+-- 8160 kB. Terms shorter than 3 characters cannot use a trigram index.
+--
+-- Requires 20261211000002_enable_pg_trgm.sql first. The operator class is
+-- schema-qualified because pg_trgm lives in "extensions"; confirm that schema
+-- name in non-production before applying (see the extension file).
+--
+-- Schema-only: no rows are inserted, updated or deleted.
+--
+-- CONCURRENTLY builds the index without blocking writes to schools, but it
+-- cannot run inside a transaction block. Run this file on its own, as a
+-- single statement (no BEGIN/COMMIT). If a concurrent build fails it can
+-- leave an INVALID index behind; drop it and re-run:
+--   drop index concurrently if exists public.schools_school_name_trgm_idx;
+--
+-- Write cost: GIN adds work to inserts and to changes of school_name only.
+-- Updates to other columns (report statistics) are unaffected.
+--
+-- Rollback (safe, the application does not depend on the index):
+--   drop index concurrently if exists public.schools_school_name_trgm_idx;
+-- This does not remove pg_trgm; see 20261211000002_enable_pg_trgm.sql before
+-- ever dropping the extension (never with CASCADE).
+--
+-- Verify afterwards (REQUIRED: a failed concurrent build leaves an INVALID index,
+-- and `if not exists` would silently skip it on a re-run, leaving it unused):
+--   select i.indexrelid::regclass, i.indisvalid, pg_size_pretty(pg_relation_size(i.indexrelid))
+--   from pg_index i where i.indexrelid = 'public.schools_school_name_trgm_idx'::regclass;
+-- indisvalid must be true. If it is false: drop index concurrently if exists
+-- public.schools_school_name_trgm_idx; then run this file again.
+--   analyze public.schools;
+
+create index concurrently if not exists schools_school_name_trgm_idx
+  on public.schools using gin (school_name extensions.gin_trgm_ops);

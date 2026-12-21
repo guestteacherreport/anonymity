@@ -1,9 +1,13 @@
-import { incrementSchoolAnalytics } from "@/lib/incrementSchoolAnalytics";
 import { publishReport } from "@/lib/publishReport";
 import { supabase } from "@/lib/supabase";
-import { updateTeacherAnalytics } from "@/lib/updateTeacherAnalytics";
 import { requireAdmin } from "@/lib/apiAuth";
 import { isFeedbackOnly } from "@/lib/feedbackOnly";
+import {
+  isLegacyReportBlocked,
+  LEGACY_APPROVAL_PAUSED_CODE,
+  LEGACY_APPROVAL_PAUSED_MESSAGE,
+} from "@/lib/legacyReportGate";
+import { aggregateWithOneRetry } from "@/lib/ratedReportAggregation";
 
 export async function POST(
   request: Request,
@@ -51,6 +55,31 @@ export async function POST(
       });
     }
 
+    // Only a pending report (status 1) can be approved; a rejected report (3)
+    // or any other status is refused before anything is written.
+    if (report.status !== 1) {
+      return Response.json(
+        {
+          error: "REPORT_NOT_PENDING",
+          message: "Only a pending report can be approved",
+        },
+        { status: 409 }
+      );
+    }
+
+    // Feature 2.3: reports submitted with the old five-question form can't be
+    // approved while the pause is on. This runs BEFORE any write, so the report
+    // is left exactly as it was (still pending). Reject is not affected.
+    if (isLegacyReportBlocked(report)) {
+      return Response.json(
+        {
+          error: LEGACY_APPROVAL_PAUSED_CODE,
+          message: LEGACY_APPROVAL_PAUSED_MESSAGE,
+        },
+        { status: 409 }
+      );
+    }
+
     const publishDelayDays = report.publish_delay_days ?? 0;
 
     const approvalDate = new Date();
@@ -65,7 +94,9 @@ export async function POST(
       scheduledPublishAt <= approvalDate;
 
     // Approve report 
-    const { error: updateError } =
+    // Conditional on the report still being pending, and asking for the
+    // updated rows back so a lost race (0 rows) is detected, not assumed.
+    const { data: updatedRows, error: updateError } =
       await supabase
         .from("reports")
         .update({
@@ -78,7 +109,9 @@ export async function POST(
             : {}),
         })
         .eq("id", id)
-        .eq("feedback_only", false);
+        .eq("feedback_only", false)
+        .eq("status", 1)
+        .select("id");
 
     if (updateError) {
       return Response.json(
@@ -89,6 +122,31 @@ export async function POST(
       );
     }
 
+    // Nothing was updated: the status changed after we read it. Never publish
+    // or aggregate on that path; the request that actually approved it does.
+    if (!updatedRows || updatedRows.length === 0) {
+      const { data: current } = await supabase
+        .from("reports")
+        .select("status")
+        .eq("id", id)
+        .maybeSingle();
+
+      if (current?.status === 2) {
+        return Response.json({
+          success: true,
+          message: "Report already approved",
+        });
+      }
+
+      return Response.json(
+        {
+          error: "REPORT_NOT_PENDING",
+          message: "The report is no longer pending",
+        },
+        { status: 409 }
+      );
+    }
+
     // --------------------------------------------------
     // ONLY RUN PUBLISH ACTIONS FOR INSTANT PUBLISH
     // --------------------------------------------------
@@ -96,7 +154,25 @@ export async function POST(
       
       const month = approvalDate.toISOString().slice(0, 7) + "-01";
 
-      await publishReport(report, month);
+      if (Number(report.rating_version) === 2) {
+        // published_at was set by the update above (publish first); now
+        // aggregate. Two attempts; if both fail the report stays published and
+        // the cron repair step finishes the job, and one failed event is
+        // recorded against it.
+        const aggregation = await aggregateWithOneRetry(report, month);
+        if (!aggregation.ok) {
+          return Response.json(
+            {
+              error: "AGGREGATION_PENDING",
+              message:
+                "The report was approved and published, but its ratings could not be counted yet. This will be retried automatically.",
+            },
+            { status: 500 }
+          );
+        }
+      } else {
+        await publishReport(report, month);
+      }
 
     }
 

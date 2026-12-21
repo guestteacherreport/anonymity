@@ -6,6 +6,34 @@ import { parseTeacherIdParam, updateTeacher } from "@/lib/adminTeachers";
 
 type Ctx = { params: Promise<{ id: string }> };
 
+// GET /api/admin/teachers/:id  -> the teacher's own city/state/zipcode (for the edit form)
+export async function GET(_req: NextRequest, { params }: Ctx) {
+  try {
+    const auth = await requireAdmin();
+    if (auth.response) return auth.response;
+
+    const teacherId = parseTeacherIdParam((await params).id);
+    if (teacherId === null) {
+      return NextResponse.json({ success: false, message: "Invalid teacher id" }, { status: 400 });
+    }
+
+    const { data, error } = await supabase
+      .from("teachers")
+      .select("id, city, state, zipcode")
+      .eq("id", teacherId)
+      .maybeSingle();
+    if (error) {
+      console.error("Admin teacher fetch error:", error);
+      return NextResponse.json({ success: false, message: "Failed to fetch teacher" }, { status: 500 });
+    }
+    if (!data) return NextResponse.json({ success: false, message: "Teacher not found" }, { status: 404 });
+    return NextResponse.json({ success: true, teacher: data });
+  } catch (error) {
+    console.error("Admin teacher fetch failure:", error);
+    return NextResponse.json({ success: false, message: "Failed to fetch teacher" }, { status: 500 });
+  }
+}
+
 // PUT /api/admin/teachers/:id  { name, status, school_id, city?, state?, zipcode? }
 // Logic (reassignment guard, duplicate check, location handling) is in
 // lib/adminTeachers.ts updateTeacher.
@@ -64,8 +92,8 @@ export async function DELETE(_req: NextRequest, { params }: Ctx) {
     }
 
     const [reports, events] = await Promise.all([
-      supabase.from("reports").select("id", { count: "exact", head: true }).eq("teacher_id", teacherId),
-      supabase.from("calendar_event").select("id", { count: "exact", head: true }).eq("teacher_id", teacherId),
+      supabase.from("reports").select("id", { count: "exact" }).eq("teacher_id", teacherId).limit(0),
+      supabase.from("calendar_event").select("id", { count: "exact" }).eq("teacher_id", teacherId).limit(0),
     ]);
 
     if (reports.error || events.error) {

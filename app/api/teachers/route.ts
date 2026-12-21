@@ -206,8 +206,8 @@ export async function GET(req: NextRequest) {
       // move to the last valid page.
       if (teachersError.code === RANGE_NOT_SATISFIABLE) {
         const { count: total, error: countError } = await applyFilters(
-          supabase.from("teachers").select("id", { count: "exact", head: true })
-        );
+          supabase.from("teachers").select("id", { count: "exact" })
+        ).limit(0);
 
         if (!countError) {
           return NextResponse.json({

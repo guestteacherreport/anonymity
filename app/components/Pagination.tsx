@@ -86,7 +86,13 @@ export default function Pagination({
   onPageChange,
   label,
   disabled = false,
-}: Omit<PaginationProps, "onPageSizeChange">) {
+  centered = false,
+}: Omit<PaginationProps, "onPageSizeChange"> & {
+  // Page buttons only, centred, with no border, padding or visible "Showing"
+  // text (the summary is still announced to screen readers). Used by the
+  // public browse pages; the admin lists keep the default.
+  centered?: boolean;
+}) {
   const totalPages = getTotalPages(total, pageSize);
   const current = totalPages === 0 ? 1 : Math.min(Math.max(1, page), totalPages);
   const atFirst = current <= 1;
@@ -100,17 +106,20 @@ export default function Pagination({
     `${BASE_BTN} ${isDisabled || disabled ? DISABLED_BTN : ENABLED_BTN}`;
 
   return (
-    <nav aria-label={label} className="flex flex-col gap-3 px-4 sm:px-5 py-4 border-t border-[#E5E7EB]">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+    <nav
+      aria-label={label}
+      className={centered ? "flex flex-col" : "flex flex-col gap-3 px-4 sm:px-5 py-4 border-t border-[#E5E7EB]"}
+    >
+      <div className={centered ? "flex justify-center" : "flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"}>
         <p
           role="status"
           aria-live="polite"
-          className="font-inter font-normal text-xs sm:text-sm text-[#6F6C70] m-0 h-8 sm:h-9 flex items-center"
+          className={centered ? "sr-only" : "font-inter font-normal text-xs sm:text-sm text-[#6F6C70] m-0 h-8 sm:h-9 flex items-center"}
         >
           {formatRangeSummary(current, pageSize, total)}
         </p>
 
-        <div className="flex flex-wrap items-center gap-1 sm:gap-2">
+        <div className={`flex flex-wrap items-center gap-1 sm:gap-2 ${centered ? "justify-center" : ""}`}>
           <button
             type="button"
             onClick={() => go(1)}

@@ -34,6 +34,29 @@ const UsersIcon = ({ active }: { active: boolean }) => (
 
 );
 
+const TeachersIcon = ({ active }: { active: boolean }) => (
+  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <path d="M15.3 5.2L8 0.7L0.7 5.2L8 9.7L15.3 5.2Z" stroke={active ? "white" : "#666666"} strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+    <path d="M3.4 7.6V11.8C3.4 13.9 5.4 15.3 8 15.3C10.6 15.3 12.6 13.9 12.6 11.8V7.6" stroke={active ? "white" : "#666666"} strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+    <path d="M15.3 5.2V10.5" stroke={active ? "white" : "#666666"} strokeWidth="1.4" strokeLinecap="round" />
+  </svg>
+);
+
+const ContactInquiriesIcon = ({ active }: { active: boolean }) => (
+  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <path d="M2.75 0.75H13.25A2 2 0 0 1 15.25 2.75V9.25A2 2 0 0 1 13.25 11.25H7L3.5 15.25V11.25H2.75A2 2 0 0 1 0.75 9.25V2.75A2 2 0 0 1 2.75 0.75Z" stroke={active ? "white" : "#666666"} strokeWidth="1.4" strokeLinejoin="round" />
+    <path d="M4.5 4.5H11.5M4.5 7.5H9" stroke={active ? "white" : "#666666"} strokeWidth="1.4" strokeLinecap="round" />
+  </svg>
+);
+
+const ContentManagementIcon = ({ active }: { active: boolean }) => (
+  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <rect x="0.75" y="0.75" width="14.5" height="14.5" rx="2" stroke={active ? "white" : "#666666"} strokeWidth="1.4" strokeLinejoin="round" />
+    <path d="M0.75 5.4H15.25" stroke={active ? "white" : "#666666"} strokeWidth="1.4" />
+    <path d="M4 8.7H12M4 11.7H9" stroke={active ? "white" : "#666666"} strokeWidth="1.4" strokeLinecap="round" />
+  </svg>
+);
+
 const DataExportIcon = ({ active }: { active: boolean }) => (
   <svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
     <path d="M7.46975 15.7658C7.6104 15.9157 7.80113 16 8 16C8.19887 16 8.3896 15.9157 8.53025 15.7658L11.5303 12.5657C11.6669 12.4149 11.7425 12.2128 11.7408 12.003C11.739 11.7932 11.6602 11.5926 11.5211 11.4443C11.3821 11.2959 11.1939 11.2118 10.9973 11.21C10.8007 11.2082 10.6112 11.2888 10.4698 11.4345L8.75 13.2689V4.80005C8.75 4.58788 8.67098 4.38439 8.53033 4.23436C8.38968 4.08433 8.19891 4.00004 8 4.00004C7.80109 4.00004 7.61032 4.08433 7.46967 4.23436C7.32902 4.38439 7.25 4.58788 7.25 4.80005V13.2689L5.53025 11.4345C5.3888 11.2888 5.19935 11.2082 5.0027 11.21C4.80605 11.2118 4.61794 11.2959 4.47889 11.4443C4.33983 11.5926 4.26095 11.7932 4.25924 12.003C4.25754 12.2128 4.33313 12.4149 4.46975 12.5657L7.46975 15.7658ZM2.75 4.00004C2.94891 4.00004 3.13968 3.91576 3.28033 3.76573C3.42098 3.6157 3.5 3.41221 3.5 3.20003V1.60002H12.5V3.20003C12.5 3.41221 12.579 3.6157 12.7197 3.76573C12.8603 3.91576 13.0511 4.00004 13.25 4.00004C13.4489 4.00004 13.6397 3.91576 13.7803 3.76573C13.921 3.6157 14 3.41221 14 3.20003V1.60002C14 1.17567 13.842 0.768696 13.5607 0.468635C13.2794 0.168573 12.8978 0 12.5 0H3.5C3.10218 0 2.72064 0.168573 2.43934 0.468635C2.15804 0.768696 2 1.17567 2 1.60002V3.20003C2 3.41221 2.07902 3.6157 2.21967 3.76573C2.36032 3.91576 2.55109 4.00004 2.75 4.00004Z" fill={active ? "white" : "#666666"} />
@@ -64,7 +87,7 @@ export default function Sidebar() {
     {
       name: "Teachers",
       href: "/admin/teachers",
-      icon: UsersIcon,
+      icon: TeachersIcon,
     },
     {
       name: "Users & Roles",
@@ -74,12 +97,12 @@ export default function Sidebar() {
     {
       name: "Contact Inquiries",
       href: "/admin/contact-inquiries",
-      icon: ReportsIcon,
+      icon: ContactInquiriesIcon,
     },
     {
       name: "Content Management",
       href: "/admin/content-management",
-      icon: ReportsIcon,
+      icon: ContentManagementIcon,
     },
     {
       name: "Data Export",
