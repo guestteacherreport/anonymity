@@ -8,6 +8,7 @@ import { RoleFilterIcon, FilterValueLabel } from "@/app/components/FilterIcons";
 import type { UserStats } from "@/lib/adminUserStats";
 import { useRouter } from "next/navigation";
 import { SkeletonTableRows } from "@/app/components/AdminSkeletons";
+import AdminStatTiles from "@/app/components/AdminStatTiles";
 import Pagination from "@/app/components/Pagination";
 
 type UserRole = "admin" | "guest_teacher" | "";
@@ -356,20 +357,14 @@ const [currentPage, setCurrentPage] = useState(1);
 
         {/* User statistics (global: not affected by the search or filter below) */}
         <section aria-label="User statistics" className="mb-4 sm:mb-6">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
-            {[
+          <AdminStatTiles
+            loading={stats === null && !statsFailed}
+            items={[
               { label: "Total users", value: stats?.total, color: "text-[#121212]" },
               { label: "Guest teachers", value: stats?.guestTeachers, color: "text-[#10B981]" },
               { label: "Admins", value: stats?.admins, color: "text-[#0171F9]" },
-            ].map((item) => (
-              <div key={item.label} className="bg-white rounded-lg px-4 py-3 sm:px-5 sm:py-4">
-                <p className="font-inter text-xs sm:text-sm text-[#6F6C70]">{item.label}</p>
-                <p className={`font-outfit font-semibold text-2xl sm:text-3xl mt-1 ${item.color}`}>
-                  {item.value === undefined ? "—" : item.value.toLocaleString("en-US")}
-                </p>
-              </div>
-            ))}
-          </div>
+            ]}
+          />
           <p className="mt-2 font-inter text-xs text-[#6F6C70]">
             Counts cover all users and do not change with the search or filter below.
             {stats && stats.other > 0 ? ` ${stats.other.toLocaleString("en-US")} user(s) have no Admin or Guest Teacher role.` : ""}

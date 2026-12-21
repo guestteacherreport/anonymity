@@ -9,7 +9,7 @@
 //   * scroll position is restored after the list has loaded when the user
 //     returns from a detail page.
 
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   clearScrollRestore,
@@ -42,7 +42,6 @@ interface Options {
 }
 
 export function useBrowseList<T = unknown>({ kind, endpoint, resultKey, searchParam }: Options) {
-  const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
 
@@ -70,9 +69,14 @@ export function useBrowseList<T = unknown>({ kind, endpoint, resultKey, searchPa
       const next = { ...stateRef.current, ...patch };
       stateRef.current = next;
       const qs = serializeBrowseState(next);
-      router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+      const url = qs ? `${pathname}?${qs}` : pathname;
+      // Native replaceState is integrated with useSearchParams (Next 14.1+) and
+      // updates the URL synchronously with no server round trip. router.replace
+      // to the bare path (what "Clear all" produces) did not reliably refresh
+      // the search params in production builds.
+      window.history.replaceState(null, "", url);
     },
-    [router, pathname]
+    [pathname]
   );
 
   // ── search text ──

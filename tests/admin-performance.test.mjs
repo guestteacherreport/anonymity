@@ -220,8 +220,11 @@ for (const [page, comp, label] of [
 ]) {
   test(`${page}: first load shows a skeleton shell (not a spinner) and the loaded page is untouched`, () => {
     const src = pageOf(page);
-    // The only thing returned while loading is the skeleton.
-    assert.match(src, new RegExp(`if \\((initialLoading|loading)\\) \\{\\n    return <${comp} />;\\n  \\}`));
+    // The only thing returned while loading is the skeleton. (Teachers instead
+    // renders the real page and loads in place, like Users & Roles: see below.)
+    if (page !== "teachers") {
+      assert.match(src, new RegExp(`if \\((initialLoading|loading)\\) \\{\\n    return <${comp} />;\\n  \\}`));
+    }
     assert.doesNotMatch(src, /animate-spin" \/>\s*<p className="font-inter text-\[#6B7280\]">Loading (reports|schools|teachers|School)/);
     // Blank Suspense fallback replaced: the pre-rendered HTML now has the shell.
     assert.match(src, new RegExp(`<Suspense fallback=\\{<${comp} />\\}>`));
@@ -231,6 +234,25 @@ for (const [page, comp, label] of [
     assert.ok(read("app/components/AdminSkeletons.tsx").includes(label));
   });
 }
+
+test("teachers: loads in place like Users & Roles (real header, stat loader, skeleton rows)", () => {
+  const src = pageOf("teachers");
+  // No full-page skeleton replacing the page once it has mounted.
+  assert.doesNotMatch(src, /if \(initialLoading\) \{\n    return <TeachersListSkeleton \/>;/);
+  // The Suspense fallback (before useSearchParams can run) stays.
+  assert.match(src, /<Suspense fallback=\{<TeachersListSkeleton \/>\}>/);
+  // Table body shows skeleton rows while the first page loads.
+  assert.match(src, /initialLoading \? \(\s*<>\s*<tr className="sr-only">\s*<td colSpan=\{6\} role="status">Loading teachers\.\.\.<\/td>/);
+  assert.match(src, /<SkeletonTableRows columns=\{6\} rows=\{8\} \/>/);
+  // Pagination is not shown until there is a total to describe.
+  assert.match(src, /\{!initialLoading && \(\s*<Pagination\b/);
+  // Both pages share the stat-tile loader.
+  const tiles = read("app/components/AdminStatTiles.tsx");
+  assert.match(tiles, /SkeletonBar/);
+  for (const page of ["teachers", "users"]) {
+    assert.match(pageOf(page), /<AdminStatTiles\s+loading=\{stats === null && !statsFailed\}/, page);
+  }
+});
 
 test("skeletons use the real column headings and never show data or counts", () => {
   const sk = read("app/components/AdminSkeletons.tsx");

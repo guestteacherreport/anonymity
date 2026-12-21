@@ -15,7 +15,8 @@ import {
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import toast from "react-hot-toast";
-import { TeachersListSkeleton } from "@/app/components/AdminSkeletons";
+import { SkeletonTableRows, TeachersListSkeleton } from "@/app/components/AdminSkeletons";
+import AdminStatTiles from "@/app/components/AdminStatTiles";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -640,10 +641,6 @@ function TeachersPageContent() {
     }
   };
 
-  if (initialLoading) {
-    return <TeachersListSkeleton />;
-  }
-
   const filtered = hasActiveTeacherFilters(urlState);
   // Shown under the search box while the typed term is too short to search.
   const searchHint = listSearchProblem(normalizeSearchTerm(searchInput));
@@ -662,20 +659,14 @@ function TeachersPageContent() {
       </div>
 
       <section aria-label="Teacher statistics" className="mb-4 sm:mb-6">
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
-          {[
+        <AdminStatTiles
+          loading={stats === null && !statsFailed}
+          items={[
             { label: "Total teachers", value: stats?.total, color: "text-[#121212]" },
             { label: "Active teachers", value: stats?.active, color: "text-[#10B981]" },
             { label: "Inactive teachers", value: stats?.inactive, color: "text-[#6F6C70]" },
-          ].map((item) => (
-            <div key={item.label} className="bg-white rounded-lg px-4 py-3 sm:px-5 sm:py-4">
-              <p className="font-inter text-xs sm:text-sm text-[#6F6C70]">{item.label}</p>
-              <p className={`font-outfit font-semibold text-2xl sm:text-3xl mt-1 ${item.color}`}>
-                {item.value === undefined ? "—" : item.value.toLocaleString("en-US")}
-              </p>
-            </div>
-          ))}
-        </div>
+          ]}
+        />
         <p className="mt-2 font-inter text-xs text-[#6F6C70]">
           Counts cover all teachers and do not change with the search or filters below.
           {stats && stats.other > 0 ? ` ${stats.other.toLocaleString("en-US")} teacher(s) have no Active or Inactive status.` : ""}
@@ -778,15 +769,17 @@ function TeachersPageContent() {
               <span className="pointer-events-none absolute left-2.5 sm:left-3 top-1/2 -translate-y-1/2"><RiskFilterIcon /></span>
               <span className="pointer-events-none absolute right-2.5 sm:right-3 top-1/2 -translate-y-1/2"><ChevronDownIcon /></span>
             </div>
-            <div className="w-full sm:w-auto sm:ml-auto">
-              <PaginationControls
-                page={currentPage}
-                pageSize={pageSize}
-                total={total}
-                onPageChange={(page) => updateState({ page })}
-                onPageSizeChange={(size) => updateState({ pageSize: size, page: 1 })}
-              />
-            </div>
+            {!initialLoading && (
+              <div className="w-full sm:w-auto sm:ml-auto">
+                <PaginationControls
+                  page={currentPage}
+                  pageSize={pageSize}
+                  total={total}
+                  onPageChange={(page) => updateState({ page })}
+                  onPageSizeChange={(size) => updateState({ pageSize: size, page: 1 })}
+                />
+              </div>
+            )}
           </div>
         </div>
 
@@ -810,7 +803,14 @@ function TeachersPageContent() {
               </tr>
             </thead>
             <tbody>
-              {error ? (
+              {initialLoading ? (
+                <>
+                  <tr className="sr-only">
+                    <td colSpan={6} role="status">Loading teachers...</td>
+                  </tr>
+                  <SkeletonTableRows columns={6} rows={8} />
+                </>
+              ) : error ? (
                 <tr>
                   <td colSpan={6} role="alert" className="px-4 py-8 text-center font-inter text-sm text-[#E53E3E]">
                     {error}{" "}
@@ -896,13 +896,15 @@ function TeachersPageContent() {
           </table>
         </div>
 
-        <Pagination
-          label="Teachers pagination"
-          page={currentPage}
-          pageSize={pageSize}
-          total={total}
-          onPageChange={(page) => updateState({ page })}
-        />
+        {!initialLoading && (
+          <Pagination
+            label="Teachers pagination"
+            page={currentPage}
+            pageSize={pageSize}
+            total={total}
+            onPageChange={(page) => updateState({ page })}
+          />
+        )}
       </div>
 
       {panel && (
