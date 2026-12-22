@@ -54,7 +54,10 @@ export async function GET(req: NextRequest) {
       }
 
       if (risk && risk !== "All") {
-        q = q.eq("calculated_risk", risk);
+        // calculated_risk is also written by the legacy publishers; only a school
+        // with a version-2 rating review has a risk that counts (the same rule the
+        // public /api/browse-schools filter uses, and the badge below).
+        q = q.gt("rating_review_count", 0).eq("calculated_risk", risk);
       }
 
       return q;
@@ -111,6 +114,9 @@ export async function GET(req: NextRequest) {
     const schools = (rawSchools || []).map(
       ({ teachers, ...school }: { teachers?: { count: number }[] | null; [key: string]: unknown }) => ({
         ...school,
+        // Published version-2 reports only; the stored total_reports includes
+        // legacy version-1 reports (shown on the admin Reports listing page alone).
+        total_reports: Number(school.rating_review_count) || 0,
         teacher_count: teachers?.[0]?.count ?? 0,
       })
     );

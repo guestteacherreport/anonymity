@@ -1,4 +1,3 @@
-import { after } from "next/server";
 import { supabase } from "@/lib/supabase";
 import { requireAdmin } from "@/lib/apiAuth";
 import { parsePositiveId } from "@/lib/reviewQuestions";
@@ -6,8 +5,8 @@ import {
   applyAggregates,
   monthOf,
   recordAggregationFailure,
+  scheduleSummaries,
 } from "@/lib/ratedReportAggregation";
-import { generateRatingSummaries } from "@/lib/ratingSummaries";
 
 // Feature 2.3 - admin-only manual retry of the rating update for ONE published
 // new-format report whose ratings were never counted (rating_aggregated_at is
@@ -20,8 +19,9 @@ import { generateRatingSummaries } from "@/lib/ratingSummaries";
 // report. The automatic attempt cap does not apply here.
 //
 // The response is sent as soon as the counting transaction has committed. The
-// optional AI text summaries run afterwards (after()), so a slow or timed-out
-// summary can never turn an already committed count into a reported failure.
+// optional AI text summaries run afterwards (scheduleSummaries -> after()), so a
+// slow or timed-out summary can never turn an already committed count into a
+// reported failure; a failed summary is stored on the report for the retry button.
 
 // SQLSTATEs raised by apply_report_aggregates for a report that cannot be
 // counted at all (retrying will not help): no school, report missing,
@@ -125,24 +125,11 @@ export async function POST(
     // as an aggregation failure or record a failed attempt.
     if (result.applied) {
       // Counted. Summaries are best-effort and only touch ai_summary on the
-      // school / teacher; generateRatingSummaries swallows its own errors.
-      try {
-        after(async () => {
-          try {
-            await generateRatingSummaries({
-              schoolId: report.school_id ?? null,
-              teacherId: report.teacher_id ?? null,
-              schoolTotalReports: result.school_total_reports,
-              teacherTotalReports: result.teacher_total_reports,
-            });
-          } catch (summaryError) {
-            console.error(`Reaggregate: summaries for report ${id} failed:`, summaryError);
-          }
-        });
-      } catch (scheduleError) {
-        // Never let a scheduling problem make a committed count look like a failure.
-        console.error(`Reaggregate: could not schedule summaries for report ${id}:`, scheduleError);
-      }
+      // school / teacher. scheduleSummaries runs them after the response, logs
+      // the outcome and PERSISTS any failure on the report (the admin's "AI
+      // Summary Error" button), and never throws: a scheduling problem is
+      // recorded as a summary failure, never as an aggregation failure.
+      await scheduleSummaries(report, result);
       return Response.json({
         success: true,
         applied: true,

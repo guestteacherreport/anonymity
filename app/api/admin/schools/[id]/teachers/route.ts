@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
 import { parseTeacherStatus } from "@/lib/function";
 import { requireAdmin } from "@/lib/apiAuth";
+import { listSchoolTeachers } from "@/lib/schoolTeachersList";
 import { BULK_TEACHER_LIMIT, parseTeacherNames, planBulkTeachers } from "@/lib/teacherBulk";
 
 const PAGE_SIZE = 1000;
@@ -137,5 +138,54 @@ export async function POST(
   } catch (error) {
     console.error("Error adding teachers in bulk:", error);
     return NextResponse.json({ success: false, message: "Failed to add teachers" }, { status: 500 });
+  }
+}
+
+// Admin School > Teachers tab list: name, status, location, report count,
+// rating and risk, with search / status / risk filters and pagination.
+// (The public GET /api/teachers returns only picker fields.)
+export const ADMIN_TEACHER_LIST_COLUMNS =
+  "id, name, school_id, status, city, state, zipcode, rating_avg, rating_review_count, risk";
+
+export async function GET(
+  req: NextRequest,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  try {
+    const auth = await requireAdmin();
+    if (auth.response) return auth.response;
+
+    const { id } = await params;
+    const schoolId = Number(id);
+
+    if (!Number.isInteger(schoolId) || schoolId <= 0) {
+      return NextResponse.json({ success: false, message: "Invalid school id" }, { status: 400 });
+    }
+
+    const q = req.nextUrl.searchParams;
+    const result = await listSchoolTeachers(supabase, {
+      schoolId: String(schoolId),
+      search: q.get("search") || "",
+      page: q.get("page"),
+      limit: q.get("limit"),
+      risk: q.get("risk") || "",
+      status: q.get("status") || "",
+      columns: ADMIN_TEACHER_LIST_COLUMNS,
+    });
+    // total_reports = published version-2 reports (rating_review_count); the
+    // stored teachers.total_reports includes legacy version-1 reports.
+    const body = Array.isArray(result.body.teachers)
+      ? {
+          ...result.body,
+          teachers: (result.body.teachers as { rating_review_count?: number }[]).map((t) => ({
+            ...t,
+            total_reports: t.rating_review_count ?? 0,
+          })),
+        }
+      : result.body;
+    return NextResponse.json(body, { status: result.status });
+  } catch (error) {
+    console.error("Admin school teachers list failure:", error);
+    return NextResponse.json({ success: false, message: "Failed to fetch teachers" }, { status: 500 });
   }
 }

@@ -105,7 +105,8 @@ test("browse routes use the word-based search and allow the offered page sizes",
   assert.match(teachers, /applyNameSearch\(query, "name", searchByTeacher\)/);
   for (const src of [schools, teachers]) {
     assert.doesNotMatch(src, /\.ilike\(\s*"(school_)?name"/);
-    assert.match(src, /\),\s*100\s*\);/); // limit cap raised to the largest offered size
+    // Shared parser: invalid -> default 10, capped at the largest offered size (100).
+    assert.match(src, /parseLimitParam\(searchParams\.get\("limit"\)\)/);
   }
 });
 
@@ -118,7 +119,7 @@ test("browse state: URL round trip for school and teacher lists", () => {
   );
   assert.deepEqual(school, {
     page: 3, pageSize: 25, q: "William Bass", location: "Austin", year: "2024-2025",
-    grades: ["Elementary", "High School"], ratings: [4, 0],
+    grades: ["Elementary", "High School"], ratings: [4],
   });
   assert.deepEqual(parseBrowseState(new URLSearchParams(serializeBrowseState(school)), "school"), school);
 

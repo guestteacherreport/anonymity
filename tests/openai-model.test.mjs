@@ -212,7 +212,7 @@ function summaryDb() {
     return { data: { ai_summary: null, high_risk_reports: 0 }, error: null };
   };
 }
-const SUMMARY_INPUT = { schoolId: 1, teacherId: 1, schoolTotalReports: 1, teacherTotalReports: 1 };
+const SUMMARY_INPUT = { schoolId: 1, teacherId: 1, schoolTotalReports: 2, teacherTotalReports: 2 };
 
 test("summaries: the school and the teacher summary both use the shared model", async () => {
   setup(summaryDb());

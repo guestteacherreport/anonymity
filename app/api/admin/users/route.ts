@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
 import { requireAdmin } from "@/lib/apiAuth";
 import { escapeLike, isDuplicateEmailError } from "@/lib/account";
+import { parseLimitParam, parsePageParam, totalPastLastPage } from "@/lib/pagination";
 
 const DUPLICATE_EMAIL_ERROR = "This email address is already registered. Please use a different email address.";
 
@@ -23,8 +24,8 @@ export async function GET(req: Request) {
     if (auth.response) return auth.response;
 
     const { searchParams } = new URL(req.url);
-    const page = parseInt(searchParams.get("page") || "1");
-    const limit = parseInt(searchParams.get("limit") || "10");
+    const page = parsePageParam(searchParams.get("page"));
+    const limit = parseLimitParam(searchParams.get("limit"));
     const search = searchParams.get("search") || "";
     // Role filter: admin | guest_teacher. Anything else = all.
     const roleFilter = searchParams.get("role") || "";
@@ -43,7 +44,16 @@ export async function GET(req: Request) {
 
     const { data, error, count } = await query
       .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
       .range(offset, offset + limit - 1);
+
+    const pastEnd = await totalPastLastPage(error, query);
+    if (pastEnd !== null) {
+      return NextResponse.json({
+        users: [],
+        pagination: { total: pastEnd, page, limit, totalPages: Math.ceil(pastEnd / limit) },
+      });
+    }
 
     if (error) {
       console.log(error);

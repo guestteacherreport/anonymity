@@ -137,7 +137,7 @@ test("school details: same request, same dependencies, same first-load behaviour
   // The Teachers tab already cancelled its own requests; that stays.
   assert.match(
     read(`${ADMIN}/schools/[id]/TeachersTab.tsx`),
-    /fetch\(`\/api\/teachers\?\$\{params\}`, \{ signal: controller\.signal \}\)/
+    /fetch\(`\/api\/admin\/schools\/\$\{schoolId\}\/teachers\?\$\{params\}`, \{ signal: controller\.signal \}\)/
   );
 });
 
@@ -257,7 +257,7 @@ test("teachers: loads in place like Users & Roles (real header, stat loader, ske
 test("skeletons use the real column headings and never show data or counts", () => {
   const sk = read("app/components/AdminSkeletons.tsx");
   assert.match(sk, /"ID", "Job ID", "School", "Teacher", "Sentiment Analysis", "Submitted By", "Submission Date", "Status", "Actions"/);
-  assert.match(sk, /"School Name", "Association", "School Year", "Location", "Teachers", "Risk", "Reports", "Actions"/);
+  assert.match(sk, /"School Name", "Association", "School Year", "Location", "Teachers", "Risk", "Rating Reviews", "Actions"/);
   assert.match(sk, /"Teacher", "School", "State", "Status", "Risk", "Actions"/);
   assert.match(sk, /role="status"/);
   assert.match(sk, /aria-busy="true"/);
@@ -270,7 +270,7 @@ test("skeleton headings match the page tables' rendered headings, same count and
   const stripComments = (src) => src.replace(/\{\s*\/\*[\s\S]*?\*\/\s*\}/g, "").replace(/\/\*[\s\S]*?\*\//g, "");
   for (const [page, fn, cols] of [
     ["reports", "ReportsListSkeleton", ["ID", "Job ID", "School", "Teacher", "Sentiment Analysis", "Submitted By", "Submission Date", "Status", "Actions"]],
-    ["schools", "SchoolsListSkeleton", ["School Name", "Association", "School Year", "Location", "Teachers", "Risk", "Reports", "Actions"]],
+    ["schools", "SchoolsListSkeleton", ["School Name", "Association", "School Year", "Location", "Teachers", "Risk", "Rating Reviews", "Actions"]],
     ["teachers", "TeachersListSkeleton", ["Teacher", "School", "State", "Status", "Risk", "Actions"]],
   ]) {
     const src = stripComments(pageOf(page));
@@ -334,7 +334,7 @@ test("school details: the moved teacher code keeps its behaviour (API calls, val
     "/api/admin/schools/${schoolId}/teachers",   // bulk add
     "/api/teachers/${teacher.id}",               // edit (PUT) 
     "/api/teachers/${teacherToDelete}",          // delete
-    "/api/teachers?${params}",                   // list
+    "/api/admin/schools/${schoolId}/teachers?${params}", // list (admin-only endpoint)
     "BULK_TEACHER_LIMIT",
     "parseTeacherNames",
     "teacherNameKey",

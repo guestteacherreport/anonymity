@@ -117,6 +117,22 @@ export function parseLimitParam(raw: string | null | undefined, fallback = DEFAU
 // PostgREST error code for a range that starts past the last row.
 export const RANGE_NOT_SATISFIABLE = "PGRST103";
 
+// A page past the last row is not a failure: the caller returns no rows and the
+// real total. `builder` is the SAME query that just failed (filters intact); it
+// is re-ranged to one row so PostgREST reports the exact count. Returns the
+// total, or null when the error is something else (or the count failed too), in
+// which case the caller keeps its normal error handling.
+export async function totalPastLastPage(
+  error: { code?: string } | null | undefined,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  builder: any
+): Promise<number | null> {
+  if (error?.code !== RANGE_NOT_SATISFIABLE) return null;
+  const retry = await builder.range(0, 0);
+  if (retry.error) return null;
+  return Number(retry.count) || 0;
+}
+
 // ── School Roster URL state ─────────────────────────────────────────────────
 
 export type RosterRisk = "All" | "High" | "Medium" | "Low";

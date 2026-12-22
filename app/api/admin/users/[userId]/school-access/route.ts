@@ -3,6 +3,7 @@ import { supabase } from "@/lib/supabase";
 import { getCurrentSession } from "@/lib/schoolAccess";
 import { getAppUrl } from "@/lib/app-url";
 import { sendSchoolAccessStatusEmail } from "@/lib/email";
+import { parseLimitParam, parsePageParam } from "@/lib/pagination";
 
 const ACTION_TO_STATUS: Record<string, string> = {
   grant: "approved",
@@ -39,8 +40,8 @@ export async function GET(
     }
 
     const { searchParams } = new URL(req.url);
-    const page = parseInt(searchParams.get("page") || "1");
-    const limit = parseInt(searchParams.get("limit") || "10");
+    const page = parsePageParam(searchParams.get("page"));
+    const limit = parseLimitParam(searchParams.get("limit"));
     const search = searchParams.get("search") || "";
 
     const selectedStatuses = Array.from(
@@ -103,7 +104,8 @@ export async function GET(
     let schoolsQuery = supabase
       .from("schools")
       .select("id, school_name, city, state", { count: "exact" })
-      .order("school_name", { ascending: true });
+      .order("school_name", { ascending: true })
+      .order("id", { ascending: true });
 
     if (search.trim()) {
       schoolsQuery = schoolsQuery.ilike("school_name", `%${search.trim()}%`);

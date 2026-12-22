@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
 import { applyNameSearch, tokenPatterns } from "@/lib/browseList";
+import { parseLimitParam, parsePageParam, totalPastLastPage } from "@/lib/pagination";
 
 export async function GET(req: NextRequest) {
   try {
@@ -13,18 +14,9 @@ export async function GET(req: NextRequest) {
 
     const ratings = searchParams.getAll("rating");
 
-    const page = Math.max(
-      parseInt(searchParams.get("page") || "1", 10),
-      1
-    );
+    const page = parsePageParam(searchParams.get("page"));
 
-    const limit = Math.min(
-      Math.max(
-        parseInt(searchParams.get("limit") || "10", 10),
-        1
-      ),
-      100
-    );
+    const limit = parseLimitParam(searchParams.get("limit"));
 
     const risk = searchParams.get("risk");
 
@@ -57,9 +49,22 @@ export async function GET(req: NextRequest) {
 
     let query = supabase
       .from("teachers")
+      // Explicit columns (not "*"): public endpoint. Exactly what the Browse
+      // Teachers card shows (name, school, location, stored risk badge, ratings
+      // and counts, return %, AI summary text); filters and sorting use other
+      // columns inside the query only. high_risk_*, rating_sum and the yes / no /
+      // maybe counters are not returned.
+      // Every column here must be one the repository already reads or writes on
+      // `teachers` (tests/browse-teachers-columns.test.mjs lists the evidence).
+      // `subject` is deliberately NOT selected: no query, migration or write in
+      // this repository confirms that column exists, and the card does not
+      // render it. A missing column fails the whole request with a 500.
       .select(
         `
-        *,schools (
+        id, name, school_id, city, state, risk,
+        rating_avg, rating_review_count,
+        return_to_teacher_percentage, ai_summary,
+        schools (
       school_name
     )
       `,
@@ -112,7 +117,12 @@ export async function GET(req: NextRequest) {
 
       const minRating = Math.min(...values);
 
-      query = query.gt("display_avg_rating", minRating);
+      // Version-2 rating only: a teacher / school with no version-2 rating review
+      // never qualifies, and the legacy avg_rating is never a fallback
+      // (display_avg_rating is not used because it falls back to it).
+      query = query
+        .gt("rating_review_count", 0)
+        .gte("rating_avg", minRating);
     }
 
     if (state && state !== "All") {
@@ -120,17 +130,19 @@ export async function GET(req: NextRequest) {
     }
 
     if (risk && risk !== "All") {
-      query = query.eq(
-        "calculated_risk",
-        risk
-      );
+      // teachers.risk is also written by the legacy publishers; only a teacher
+      // with a version-2 rating review has a risk that counts. (teachers keep
+      // their risk in "risk"; calculated_risk is a schools column.)
+      query = query.gt("rating_review_count", 0).eq("risk", risk);
     }
 
     query = query
-      .order("display_avg_rating", {
+      // Version-2 rating, highest first; unrated (no version-2 review) last.
+      .order("rating_avg", {
         ascending: false,
+        nullsFirst: false,
       })
-      .order("total_reports", {
+      .order("rating_review_count", {
         ascending: false,
       })
       .order("id", {
@@ -147,6 +159,21 @@ export async function GET(req: NextRequest) {
       error,
       count,
     } = await query;
+
+    // A page past the last row is not a failure: no rows, the real total.
+    const pastEnd = await totalPastLastPage(error, query);
+    if (pastEnd !== null) {
+      return NextResponse.json({
+        success: true,
+        teachers: [],
+        pagination: {
+          total: pastEnd,
+          page,
+          limit,
+          totalPages: Math.ceil(pastEnd / limit),
+        },
+      });
+    }
 
     if (error) {
       console.error(
@@ -166,7 +193,10 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json({
       success: true,
-      teachers: teachers || [],
+      // total_reports = published version-2 reports (rating_review_count); the
+      // stored teachers.total_reports includes legacy version-1 reports, which
+      // are shown on the admin Reports listing page alone.
+      teachers: (teachers || []).map((t: any) => ({ ...t, total_reports: t.rating_review_count ?? 0 })),
       pagination: {
         total: count || 0,
         page,

@@ -12,7 +12,13 @@ export async function GET(
     // =========================
     const { data: school, error: schoolError } = await supabase
       .from("schools")
-      .select("*")
+      // Explicit columns (not "*"): public endpoint. School profile and the Submit
+      // Report prefill need name, location, grade levels, association / district,
+      // the aggregate rating fields, report counters and the yes / no / maybe
+      // counters behind the percentages computed below (not sent back).
+      .select(
+        "id, school_name, city, state, grade_level, school_association, school_district_name, total_reports, total_reviews, rating_avg, rating_review_count, positive_reports, neutral_reports, negative_reports, school_yes, school_no, school_maybe, teacher_yes, teacher_no, teacher_maybe"
+      )
       .eq("id", id)
       .single();
 
@@ -40,6 +46,44 @@ export async function GET(
     };
 
 
+    // Report counts are live and version-2 only (published, approved, not
+    // feedback-only). Legacy version-1 reports are shown on the admin Reports
+    // listing page alone, so the stored school counters (which include them) are
+    // not used for these numbers.
+    const v2Published = () =>
+      supabase
+        .from("reports")
+        .select("id", { count: "exact" })
+        .eq("school_id", id)
+        .eq("status", 2)
+        .eq("feedback_only", false)
+        .not("published_at", "is", null)
+        .eq("rating_version", 2);
+
+    const [total, positive, neutral, negative] = await Promise.all([
+      v2Published().limit(0),
+      v2Published().eq("AI_sentiment", "Positive").limit(0),
+      v2Published().eq("AI_sentiment", "Neutral").limit(0),
+      v2Published().eq("AI_sentiment", "Negative").limit(0),
+    ]);
+
+    const failed = [total, positive, neutral, negative].find((r) => r.error);
+    if (failed?.error) {
+      return NextResponse.json(
+        { success: false, message: failed.error.message },
+        { status: 500 }
+      );
+    }
+
+    // The raw yes / no / maybe counters are only needed for the percentages below.
+    const {
+      /* eslint-disable @typescript-eslint/no-unused-vars */
+      school_yes: _sy, school_no: _sn, school_maybe: _sm,
+      teacher_yes: _ty, teacher_no: _tn, teacher_maybe: _tm,
+      /* eslint-enable @typescript-eslint/no-unused-vars */
+      ...publicSchool
+    } = school;
+
     // =========================
     // 5. RESPONSE
     // =========================
@@ -47,7 +91,12 @@ export async function GET(
       success: true,
 
       school: {
-        ...school,
+        ...publicSchool,
+        total_reports: total.count || 0,
+        total_reviews: total.count || 0,
+        positive_reports: positive.count || 0,
+        neutral_reports: neutral.count || 0,
+        negative_reports: negative.count || 0,
 
         return_to_school_yes_percentage:
           safeStats.school_yes + safeStats.school_no + safeStats.school_maybe > 0

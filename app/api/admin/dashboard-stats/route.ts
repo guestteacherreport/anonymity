@@ -31,6 +31,10 @@ export async function GET() {
     const lastWeekEnd = new Date(thisWeekStart);
     lastWeekEnd.setMilliseconds(-1);
 
+    // Every report count below uses the same population as the public pages:
+    // approved (status 2), not feedback-only, and actually published
+    // (published_at set). An approved report still waiting for its scheduled
+    // publication is not counted until the cron publishes it.
     const [
       totalSchoolsResult,
 
@@ -60,6 +64,8 @@ export async function GET() {
         .select("*", { count: "exact" })
         .eq("status",2)
         .eq("feedback_only", false)
+        .not("published_at", "is", null)
+        .eq("rating_version", 2)
         .gte("created_at", currentMonthStart.toISOString())
         .lt("created_at", now.toISOString())
         .limit(0),
@@ -70,6 +76,8 @@ export async function GET() {
         .select("*", { count: "exact" })
         .eq("status",2)
         .eq("feedback_only", false)
+        .not("published_at", "is", null)
+        .eq("rating_version", 2)
         .gte("created_at", lastMonthStart.toISOString())
         .lt("created_at", currentMonthStart.toISOString())
         .limit(0),
@@ -80,6 +88,8 @@ export async function GET() {
         .select("*", { count: "exact" })
         .eq("status",2)
         .eq("feedback_only", false)
+        .not("published_at", "is", null)
+        .eq("rating_version", 2)
         .gte("created_at", thisWeekStart.toISOString())
         .lt("created_at", now.toISOString())
         .limit(0),
@@ -90,6 +100,8 @@ export async function GET() {
         .select("*", { count: "exact" })
         .eq("status",2)
         .eq("feedback_only", false)
+        .not("published_at", "is", null)
+        .eq("rating_version", 2)
         .gte("created_at", lastWeekStart.toISOString())
         .lte("created_at", lastWeekEnd.toISOString())
         .limit(0),
@@ -100,6 +112,8 @@ export async function GET() {
         .select("*", { count: "exact" })
         .eq("status",2)
         .eq("feedback_only", false)
+        .not("published_at", "is", null)
+        .eq("rating_version", 2)
         .eq("AI_sentiment", "Positive")
         .limit(0),
 
@@ -109,6 +123,8 @@ export async function GET() {
         .select("*", { count: "exact" })
         .eq("status",2)
         .eq("feedback_only", false)
+        .not("published_at", "is", null)
+        .eq("rating_version", 2)
         .eq("AI_sentiment", "Neutral")
         .limit(0),
 
@@ -118,6 +134,8 @@ export async function GET() {
         .select("*", { count: "exact" })
         .eq("status",2)
         .eq("feedback_only", false)
+        .not("published_at", "is", null)
+        .eq("rating_version", 2)
         .eq("AI_sentiment", "Negative")
         .limit(0),
 
@@ -128,6 +146,8 @@ export async function GET() {
         .eq("AI_sentiment", "Negative")
         .eq("status",2)
         .eq("feedback_only", false)
+        .not("published_at", "is", null)
+        .eq("rating_version", 2)
         .gte("created_at", currentMonthStart.toISOString())
         .lt("created_at", now.toISOString())
         .limit(0),
@@ -139,6 +159,8 @@ export async function GET() {
         .eq("AI_sentiment", "Negative")
         .eq("status",2)
         .eq("feedback_only", false)
+        .not("published_at", "is", null)
+        .eq("rating_version", 2)
         .gte("created_at", lastMonthStart.toISOString())
         .lt("created_at", currentMonthStart.toISOString())
         .limit(0),

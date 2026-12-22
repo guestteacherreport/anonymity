@@ -55,7 +55,8 @@ function summaryDb(rows) {
     throw new Error("unexpected table " + q.table);
   };
 }
-const SUMMARY_INPUT = { schoolId: 1, teacherId: 1, schoolTotalReports: 1, teacherTotalReports: 1 };
+// total 2 = the first summary is due (schedule: 2, 5, 8, ...)
+const SUMMARY_INPUT = { schoolId: 1, teacherId: 1, schoolTotalReports: 2, teacherTotalReports: 2 };
 
 test("summaries: only published, non-feedback-only reports reach the prompts (school and teacher)", async () => {
   setup(summaryDb(REPORTS));
@@ -89,7 +90,7 @@ test("summaries: no published reports -> no OpenAI call and no summary written",
   assert.equal(T().log.filter((q) => has(q, "update")).length, 0);
 });
 
-test("summaries: not due (neither first nor every 5th) -> nothing is queried", async () => {
+test("summaries: not due (not the 2nd report and not every 3rd after it) -> nothing is queried", async () => {
   setup(summaryDb(REPORTS));
   await generateRatingSummaries({ ...SUMMARY_INPUT, schoolTotalReports: 3, teacherTotalReports: 7 });
   assert.equal(T().log.length, 0);
@@ -258,7 +259,7 @@ test("teacher summary: missing / invalid aggregate -> block omitted, summary sti
     await generateRatingSummaries(SUMMARY_INPUT);
     assert.equal(T().openaiCalls.length, 2);
     assert.doesNotMatch(teacherPrompt(), /Overall Teacher Rating|Overall Risk Level|Overall rating context/);
-    assert.match(teacherPrompt(), /Total Reports: 1/);
+    assert.match(teacherPrompt(), /Total Reports: 2/);
   }
   assert.equal(teacherAggregateContext(null), null);
   assert.deepEqual(teacherAggregateContext({ rating_avg: 4, risk: "Low", rating_review_count: "12" }), { average: "4.00", risk: "Low", count: 12 });

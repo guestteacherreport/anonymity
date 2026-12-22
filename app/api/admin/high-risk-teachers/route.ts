@@ -1,6 +1,10 @@
 import { supabase } from "@/lib/supabase";
 import { NextRequest, NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/apiAuth";
+import { RANGE_NOT_SATISFIABLE, parseLimitParam, parsePageParam } from "@/lib/pagination";
+
+// The label apply_report_aggregates stores (classifyRiskFromTotals: sum < 3 x count).
+const HIGH_RISK = "High";
 
 export async function GET(request: NextRequest) {
   const auth = await requireAdmin();
@@ -8,8 +12,11 @@ export async function GET(request: NextRequest) {
 
   const { searchParams } = new URL(request.url);
 
-  const page = parseInt(searchParams.get("page") || "1", 10);
-  const limit = parseInt(searchParams.get("limit") || "10", 10);
+  // Invalid or missing values fall back to page 1 / 10 rows; the size is capped
+  // (lib/pagination.ts). The dashboard widget asks for limit=2, the View All
+  // page for 10: the page size is whatever the caller requests.
+  const page = parsePageParam(searchParams.get("page"));
+  const limit = parseLimitParam(searchParams.get("limit"));
   const search = searchParams.get("search") || "";
 
   const offset = (page - 1) * limit;
@@ -20,14 +27,26 @@ export async function GET(request: NextRequest) {
           id,
           name,
           school_id,
-          total_reports,
           high_risk_reports,
           high_risk_percentage,
+          risk,
+          rating_avg,
+          rating_review_count,
           schools(school_name),
           ai_summary
         `, { count: "exact" })
-      .gt("high_risk_reports", 0)
-      .order("high_risk_percentage", { ascending: false })
+      // Eligibility = the stored Teacher Aggregate Risk (teachers.risk, written
+      // by apply_report_aggregates from the exact average of the five Teacher
+      // questions): High only. rating_review_count > 0 means that risk comes from
+      // counted new-format ratings; a teacher whose "risk" was only ever set by the
+      // old "Would you return?" formula has no aggregate rating and is not an alert.
+      // high_risk_reports (the old return-question counter) plays no part here.
+      .eq("risk", HIGH_RISK)
+      .gt("rating_review_count", 0)
+      // Lowest Teacher Rating first (rating_avg is the stored two-decimal average).
+      .order("rating_avg", { ascending: true })
+      // Total order, so a teacher can't repeat or vanish between pages.
+      .order("id", { ascending: true })
       .range(offset, offset + limit - 1);
 
 
@@ -40,6 +59,26 @@ export async function GET(request: NextRequest) {
     }
 
     const { data, error, count } = await query;
+
+    // A page past the last row is not a failure: no rows plus the real total.
+    if (error && error.code === RANGE_NOT_SATISFIABLE) {
+      let countQuery = supabase
+        .from("teachers")
+        .select("id", { count: "exact" })
+        .eq("risk", HIGH_RISK)
+        .gt("rating_review_count", 0);
+      if (search.trim()) countQuery = countQuery.ilike("name", `%${search}%`);
+      const { count: total, error: countError } = await countQuery.limit(0);
+      if (!countError) {
+        return NextResponse.json({
+          data: [],
+          total: total || 0,
+          page,
+          limit,
+          totalPages: Math.ceil((total || 0) / limit),
+        });
+      }
+    }
 
     if (error) {
       console.error("Error fetching teachers:", error);
@@ -57,15 +96,17 @@ export async function GET(request: NextRequest) {
           name: teacher.name,
           school_id: teacher.school_id,
           school_name: teacher.schools?.school_name || "Unknown School",
-          total_reports: teacher.total_reports,
+          // Published version-2 reports (legacy version-1 reports are not counted).
+          total_reports: teacher.rating_review_count ?? 0,
           high_risk_reports: teacher.high_risk_reports || 0,
-          highRiskPercentage: teacher.high_risk_percentage,
+          // Old return-question figure, kept for the card text (may be 0).
+          highRiskPercentage: Number(teacher.high_risk_percentage) || 0,
+          risk: teacher.risk,
+          rating_avg: teacher.rating_avg,
+          rating_review_count: teacher.rating_review_count,
           ai_summary: teacher.ai_summary || ""
         };
-      })
-      .filter((teacher: any) => teacher.highRiskPercentage > 0)
-      .sort((a, b) => b.highRiskPercentage - a.highRiskPercentage)
-      .slice(0, 2);
+      });
 
     return NextResponse.json({
       data: teachers,

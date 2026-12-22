@@ -73,6 +73,10 @@ export interface Report {
   rating_aggregated_at?: string | null;
   rating_aggregation_attempts?: number | null;
   rating_aggregation_last_attempt_at?: string | null;
+  // Admin-only: readable reason the latest AI summary attempt failed (null = none).
+  ai_summary_school_error?: string | null;
+  ai_summary_teacher_error?: string | null;
+  ai_summary_failed_at?: string | null;
   return_to_school: number;
   school_comment: string;
   return_to_teacher: number;

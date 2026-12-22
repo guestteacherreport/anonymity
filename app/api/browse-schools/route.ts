@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
 import { applyNameSearch, tokenPatterns } from "@/lib/browseList";
+import { parseLimitParam, parsePageParam, totalPastLastPage } from "@/lib/pagination";
 
 export async function GET(req: NextRequest) {
   try {
@@ -17,18 +18,9 @@ export async function GET(req: NextRequest) {
 
     const ratings = searchParams.getAll("rating");
 
-    const page = Math.max(
-      parseInt(searchParams.get("page") || "1", 10),
-      1
-    );
+    const page = parsePageParam(searchParams.get("page"));
 
-    const limit = Math.min(
-      Math.max(
-        parseInt(searchParams.get("limit") || "10", 10),
-        1
-      ),
-      100
-    );
+    const limit = parseLimitParam(searchParams.get("limit"));
 
     const risk = searchParams.get("risk");
     const year = searchParams.get("year");
@@ -70,9 +62,6 @@ export async function GET(req: NextRequest) {
         city,
         state,
         zipcode,
-        avg_rating,
-        total_reports,
-        display_avg_rating,
         rating_avg,
         rating_review_count,
         calculated_risk,
@@ -146,7 +135,12 @@ export async function GET(req: NextRequest) {
 
       const minRating = Math.min(...values);
 
-      query = query.gt("display_avg_rating", minRating);
+      // Version-2 rating only: a teacher / school with no version-2 rating review
+      // never qualifies, and the legacy avg_rating is never a fallback
+      // (display_avg_rating is not used because it falls back to it).
+      query = query
+        .gt("rating_review_count", 0)
+        .gte("rating_avg", minRating);
     }
 
     // =========================
@@ -160,7 +154,9 @@ export async function GET(req: NextRequest) {
     // RISK FILTER
     // =========================
     if (risk && risk !== "All") {
-      query = query.eq(
+      // Legacy publishers also write calculated_risk; only a school with a
+      // version-2 rating review has a risk that counts.
+      query = query.gt("rating_review_count", 0).eq(
         "calculated_risk",
         risk
       );
@@ -170,10 +166,12 @@ export async function GET(req: NextRequest) {
     // SORTING
     // =========================
     query = query
-      .order("display_avg_rating", {
+      // Version-2 rating, highest first; unrated (no version-2 review) last.
+      .order("rating_avg", {
         ascending: false,
+        nullsFirst: false,
       })
-      .order("total_reports", {
+      .order("rating_review_count", {
         ascending: false,
       })
       .order("id", {
@@ -196,6 +194,21 @@ export async function GET(req: NextRequest) {
       error,
       count,
     } = await query;
+
+    // A page past the last row is not a failure: no rows, the real total.
+    const pastEnd = await totalPastLastPage(error, query);
+    if (pastEnd !== null) {
+      return NextResponse.json({
+        success: true,
+        schools: [],
+        pagination: {
+          total: pastEnd,
+          page,
+          limit,
+          totalPages: Math.ceil(pastEnd / limit),
+        },
+      });
+    }
 
     // =========================
     // ERROR HANDLING
@@ -221,7 +234,10 @@ export async function GET(req: NextRequest) {
     // =========================
     return NextResponse.json({
       success: true,
-      schools: schools || [],
+      // total_reports = published version-2 reports (rating_review_count); the
+      // stored schools.total_reports includes legacy version-1 reports, which
+      // are shown on the admin Reports listing page alone.
+      schools: (schools || []).map((s: any) => ({ ...s, total_reports: s.rating_review_count ?? 0 })),
       pagination: {
         total: count || 0,
         page,

@@ -9,15 +9,37 @@ import {
 } from "@/lib/legacyReportGate";
 import { aggregateWithOneRetry } from "@/lib/ratedReportAggregation";
 
+// Vercel function limit. The approval itself needs seconds, but after() work
+// (AI summaries, two sequential OpenAI calls) shares this budget, and requests
+// for one teacher/school queue on row locks. 300s is the project's existing
+// ceiling (admin import routes) and is allowed on every plan with Fluid Compute
+// (the default for new projects); an explicit value avoids the 10-15s legacy
+// default cutting off summaries.
+export const maxDuration = 300;
+
 export async function POST(
   request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  // Per-step timings, logged once as "[APPROVE_TIMING]" so the real bottleneck
+  // can be read from production logs instead of guessed.
+  const t0 = Date.now();
+  const timings: Record<string, number> = {};
+  let mark = t0;
+  const lap = (step: string) => {
+    const now = Date.now();
+    timings[step] = now - mark;
+    mark = now;
+  };
+  let reportIdForLog = "?";
+
   try {
     const auth = await requireAdmin();
+    lap("auth");
     if (auth.response) return auth.response;
 
     const { id } = await params;
+    reportIdForLog = id;
 
     // Get report details first
     const { data: report, error: reportError } =
@@ -26,6 +48,7 @@ export async function POST(
         .select("*")
         .eq("id", id)
         .single();
+    lap("fetchReport");
 
     if (reportError || !report) {
       return Response.json(
@@ -112,6 +135,7 @@ export async function POST(
         .eq("feedback_only", false)
         .eq("status", 1)
         .select("id");
+    lap("statusUpdate");
 
     if (updateError) {
       return Response.json(
@@ -159,7 +183,12 @@ export async function POST(
         // aggregate. Two attempts; if both fail the report stays published and
         // the cron repair step finishes the job, and one failed event is
         // recorded against it.
-        const aggregation = await aggregateWithOneRetry(report, month);
+        // Summaries are scheduled inside aggregateWithOneRetry only AFTER
+        // aggregation succeeded and outside its retry loop, so a scheduling
+        // failure can't cause a second aggregation attempt.
+        const aggregation = await aggregateWithOneRetry(report, month, { deferSummaries: true });
+        lap("aggregationAndScheduling");
+        console.info(`[APPROVE_TIMING] report=${id} ok=${aggregation.ok} total=${Date.now() - t0}ms ${JSON.stringify(timings)}`);
         if (!aggregation.ok) {
           return Response.json(
             {
@@ -176,13 +205,14 @@ export async function POST(
 
     }
 
+    console.info(`[APPROVE_TIMING] report=${id} total=${Date.now() - t0}ms ${JSON.stringify(timings)}`);
     return Response.json({
       success: true,
       message: "Report approved",
     });
   } catch (error: any) {
     console.error(
-      "Approve report error:",
+      `Approve report error (report ${reportIdForLog}, ${Date.now() - t0}ms ${JSON.stringify(timings)}):`,
       error
     );
 

@@ -3,9 +3,17 @@ import { incrementSchoolAnalytics } from "@/lib/incrementSchoolAnalytics";
 import { readTeacherAnalytics, updateTeacherAnalytics } from "@/lib/updateTeacherAnalytics";
 import { isFeedbackOnly } from "@/lib/feedbackOnly";
 import { isLegacyReportBlocked } from "@/lib/legacyReportGate";
-import { monthOf, runAggregation } from "@/lib/ratedReportAggregation";
+import { monthOf, runAggregation, type AggregateResult, type ReportRef } from "@/lib/ratedReportAggregation";
 
-export async function publishReport(report: any, month: any) {
+// onApplied (cron): when given, a version-2 report's AI summaries are NOT run
+// inline; once the ratings are counted the callback receives the result so the
+// caller can schedule the summaries after the response. Without it behaviour is
+// exactly as before.
+export async function publishReport(
+  report: any,
+  month: any,
+  opts: { onApplied?: (report: ReportRef, result: AggregateResult) => void } = {}
+) {
   // Private feedback must never reach the public stats/ratings below.
   if (isFeedbackOnly(report)) {
     throw new Error(`Report ${report.id} is feedback only and cannot be published`);
@@ -17,7 +25,10 @@ export async function publishReport(report: any, month: any) {
   // (published_at is set); a failure here leaves it eligible for the cron's
   // bounded repair step.
   if (Number(report.rating_version) === 2) {
-    await runAggregation(report, month ?? monthOf(new Date()));
+    const result = await runAggregation(report, month ?? monthOf(new Date()), {
+      deferSummaries: !!opts.onApplied,
+    });
+    if (result.applied) opts.onApplied?.(report, result);
     return;
   }
 

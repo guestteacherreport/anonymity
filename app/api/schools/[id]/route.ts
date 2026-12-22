@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
 import { requireAdmin } from "@/lib/apiAuth";
+import { parseLimitParam, parsePageParam, totalPastLastPage } from "@/lib/pagination";
 
 export async function GET(
   req: NextRequest,
@@ -14,8 +15,8 @@ export async function GET(
 
     const { id } = await params;
 
-    const page = parseInt(req.nextUrl.searchParams.get("page") || "1");
-    const limit = parseInt(req.nextUrl.searchParams.get("limit") || "10");
+    const page = parsePageParam(req.nextUrl.searchParams.get("page"));
+    const limit = parseLimitParam(req.nextUrl.searchParams.get("limit"));
     const offset = (page - 1) * limit;
 
     // =========================
@@ -35,34 +36,37 @@ export async function GET(
     }
 
     // =========================
-    // 2. MONTHLY STATS (FAST INDEXED QUERY)
+    // 2. MONTHLY COUNTS (published version-2 reports only)
     // =========================
-    const monthStart = new Date();
-    monthStart.setDate(1);
+    // school_monthly_stats also counts legacy version-1 reports, which are shown
+    // on the admin Reports listing page alone, so the months are counted live.
+    const nowDate = new Date();
+    const monthStart = new Date(Date.UTC(nowDate.getUTCFullYear(), nowDate.getUTCMonth(), 1));
+    const lastMonthStart = new Date(Date.UTC(nowDate.getUTCFullYear(), nowDate.getUTCMonth() - 1, 1));
+    const publishedV2 = () =>
+      supabase
+        .from("reports")
+        .select("id", { count: "exact" })
+        .eq("school_id", id)
+        .eq("status", 2)
+        .eq("feedback_only", false)
+        .not("published_at", "is", null)
+        .eq("rating_version", 2);
 
-    const lastMonthStart = new Date(monthStart);
-    lastMonthStart.setMonth(lastMonthStart.getMonth() - 1);
-
-    const { data: thisMonthStats } = await supabase
-      .from("school_monthly_stats")
-      .select("*")
-      .eq("school_id", id)
-      .eq("month", monthStart.toISOString().slice(0, 10))
-      .single();
-
-    const { data: lastMonthStats } = await supabase
-      .from("school_monthly_stats")
-      .select("*")
-      .eq("school_id", id)
-      .eq("month", lastMonthStart.toISOString().slice(0, 10))
-      .single();
+    const [thisMonthCount, lastMonthCount] = await Promise.all([
+      publishedV2().gte("published_at", monthStart.toISOString()).limit(0),
+      publishedV2()
+        .gte("published_at", lastMonthStart.toISOString())
+        .lt("published_at", monthStart.toISOString())
+        .limit(0),
+    ]);
 
     // =========================
     // 3. SAFE STATS
     // =========================
     const safeStats = {
-      this_month: thisMonthStats?.total_reports || 0,
-      last_month: lastMonthStats?.total_reports || 0,
+      this_month: thisMonthCount.count || 0,
+      last_month: lastMonthCount.count || 0,
 
       school_yes: school.school_yes || 0,
       school_no: school.school_no || 0,
@@ -77,28 +81,38 @@ export async function GET(
     // 4. REPORTS (PAGINATION ONLY)
     // =========================
     const now = new Date().toISOString();
-    const { data: reportsData, count: totalReports, error: reportsError } =
-      await supabase
-        .from("reports")
-        .select("*", { count: "exact" })
-        .eq("school_id", id)
-        .eq("status", 2)
-        .eq("feedback_only", false)
-        .not("published_at", "is", null)
+    const reportsQuery = supabase
+      .from("reports")
+      .select("*", { count: "exact" })
+      .eq("school_id", id)
+      .eq("status", 2)
+      .eq("feedback_only", false)
+      .not("published_at", "is", null)
+      .eq("rating_version", 2);
+    const { data: reportsData, count: totalReports0, error: reportsError } =
+      await reportsQuery
         .order("created_at", { ascending: false })
+        .order("id", { ascending: false })
         .range(offset, offset + limit - 1);
 
-    if (reportsError) {
+    // A page past the last row is not a failure: no rows, the real total.
+    const pastEnd = await totalPastLastPage(reportsError, reportsQuery);
+    const totalReports = pastEnd ?? totalReports0;
+
+    if (reportsError && pastEnd === null) {
       return NextResponse.json(
         { success: false, message: reportsError.message },
         { status: 500 }
       );
     }
 
-    const reports = (reportsData || []).map((row: any) => ({
-      ...row,
-      tags: row.tags || [],
-    }));
+    // ai_summary_* failure columns are admin-only; never send them publicly.
+    const reports = (reportsData || []).map(
+      ({ ai_summary_school_error, ai_summary_teacher_error, ai_summary_failed_at, ...row }: any) => ({
+        ...row,
+        tags: row.tags || [],
+      })
+    );
 
     // =========================
     // 5. RESPONSE
@@ -108,6 +122,9 @@ export async function GET(
 
       school: {
         ...school,
+        // Published version-2 reports only (the stored counters include legacy ones).
+        total_reports: totalReports || 0,
+        total_reviews: totalReports || 0,
         reports_this_month: safeStats.this_month,
         reports_last_month: safeStats.last_month,
 

@@ -12,14 +12,23 @@ export async function POST(
     // Await params
     const { id } = await params;
 
+    // A published report can never be rejected: it is public and its ratings
+    // and counters are already (or about to be) counted, and a rejection would
+    // hide it without undoing any of that. The condition is part of the UPDATE
+    // itself (published_at IS NULL), so it is checked atomically: if a publish
+    // lands first, the update matches no row and nothing is written. If the
+    // reject lands first, the report is status 3 and the approve / cron
+    // publish updates (which require status 1 / 2) can no longer match.
     // Update report status to Rejected (3)
-    const { error } = await supabase
+    const { data: updated, error } = await supabase
       .from("reports")
       .update({
         status: 3,
         rejection_date: new Date().toISOString(),
       })
-      .eq("id", id);
+      .eq("id", id)
+      .is("published_at", null)
+      .select("id");
 
     if (error) {
       console.error(
@@ -35,6 +44,25 @@ export async function POST(
           status: 500,
         }
       );
+    }
+
+    if (!updated || updated.length === 0) {
+      const { data: current } = await supabase
+        .from("reports")
+        .select("published_at")
+        .eq("id", id)
+        .maybeSingle();
+
+      if (current?.published_at) {
+        return Response.json(
+          {
+            error: "REPORT_ALREADY_PUBLISHED",
+            message: "An already-published report cannot be rejected.",
+          },
+          { status: 409 }
+        );
+      }
+      // No such report: unchanged from before (nothing to update, no error).
     }
 
     return Response.json({

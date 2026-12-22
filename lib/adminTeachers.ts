@@ -252,6 +252,32 @@ export function parseTeacherListPayload(
   };
 }
 
+// admin_search_teachers returns teachers.risk exactly as stored, and that column
+// is also written by the legacy (version 1, "Would you return?") formula. Only a
+// teacher with at least one counted version-2 rating review (rating_review_count
+// > 0) has a risk that belongs to the new Teacher Rating, so for every other row
+// the risk is blanked (the page then shows N/A). The function is not changed: one
+// extra read of rating_review_count for the page's ids. If that read fails the
+// risk is hidden for the whole page (fail closed) rather than shown unverified.
+// Note: the risk FILTER still runs inside the function on the stored value.
+async function keepOnlyV2Risk(db: Db, teachers: TeacherRow[]): Promise<TeacherRow[]> {
+  if (teachers.length === 0) return teachers;
+  const rated = new Set<number>();
+  try {
+    const { data, error } = await db
+      .from("teachers")
+      .select("id, rating_review_count")
+      .in("id", teachers.map((t) => t.id));
+    if (error) throw error;
+    for (const row of (data ?? []) as { id: number; rating_review_count: number | null }[]) {
+      if (Number(row.rating_review_count) > 0) rated.add(Number(row.id));
+    }
+  } catch (error) {
+    console.error("Admin teachers list: could not read rating_review_count; hiding risk on this page:", error);
+  }
+  return teachers.map((t) => (rated.has(Number(t.id)) ? t : { ...t, risk: null }));
+}
+
 // List: one database call (admin_search_teachers) returns the page and the
 // exact total. Searching teacher name OR school name, filtering, ordering
 // (name, id), pagination and page clamping all happen there, so the result is
@@ -284,7 +310,8 @@ export async function listTeachers(db: Db, s: TeacherListQuery): Promise<Service
     console.error("Admin teachers list: unexpected admin_search_teachers payload");
     return serverError("fetch teachers");
   }
-  return { status: 200, body: { success: true, teachers: parsed.teachers, pagination: parsed.pagination } };
+  const teachers = await keepOnlyV2Risk(db, parsed.teachers);
+  return { status: 200, body: { success: true, teachers, pagination: parsed.pagination } };
 }
 type SchoolRow = { id: number; city: string | null; state: string | null; zipcode: string | null };
 

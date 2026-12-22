@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
+import { parseLimitParam, parsePageParam, totalPastLastPage } from "@/lib/pagination";
 
 export async function GET(req: NextRequest) {
   try {
@@ -11,9 +12,9 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ success: false, message: "Unauthorized" }, { status: 401 });
     }
 
-    const page = parseInt(req.nextUrl.searchParams.get("page") || "1");
+    const page = parsePageParam(req.nextUrl.searchParams.get("page"));
     const city = req.nextUrl.searchParams.get("city");
-    const limit = parseInt(req.nextUrl.searchParams.get("limit") || "10");
+    const limit = parseLimitParam(req.nextUrl.searchParams.get("limit"));
     const offset = (page - 1) * limit;
     let query;
 
@@ -23,17 +24,28 @@ export async function GET(req: NextRequest) {
       .select("*", { count: "exact" })
       .eq("city", city)
       .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
       .range(offset, offset + limit - 1);
     }else{
       query = supabase
       .from("exported_reports")
       .select("*", { count: "exact" })
       .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
       .range(offset, offset + limit - 1);
     }
     
 
     const { data: reports, error, count } = await query;
+
+    const pastEnd = await totalPastLastPage(error, query);
+    if (pastEnd !== null) {
+      return NextResponse.json({
+        success: true,
+        reports: [],
+        pagination: { page, limit, total: pastEnd, totalPages: Math.ceil(pastEnd / limit) },
+      });
+    }
 
     if (error) {
       console.error("Supabase Error:", error);

@@ -5,7 +5,7 @@ import { useParams } from "next/navigation";
 import Header from "../../components/Header";
 import Footer from "../../components/Footer";
 import { AvgRatings, formatDate } from "@/lib/function";
-import { aggregateRatingText, aggregateRatingValue, aggregateReviewCountText, earlierReviewsText, reviewDetailItems, reviewHeadlineAverage } from "@/lib/reviewQuestions";
+import { aggregateRatingText, aggregateRatingValue, aggregateReviewCountText, reviewDetailItems, reviewHeadlineAverage } from "@/lib/reviewQuestions";
 import { useId } from "react";
 import { ChatIcon, ChevronLeftIcon, ChevronRightIcon, LocationIcon, SchoolIcon } from "@/lib/icons";
 import toast from "react-hot-toast";
@@ -212,7 +212,6 @@ interface Review {
   teacher_name?: string;
   created_at: string;
   AI_sentiment: SentimentType;
-  avg_rating: number;
   feedback: string;
   tags: string[];
   classroom_behavior: number,
@@ -236,7 +235,6 @@ interface SchoolData {
   city: string;
   state: string;
   grade_level?: Array<string>;
-  avg_rating: number;
   total_reports: number;
   return_to_school_yes_percentage: number;
   return_to_school_no_percentage: number;
@@ -790,11 +788,10 @@ export default function SchoolDetailPage() {
 
             {/* Right: rating */}
             <div className="flex items-start gap-2 sm:gap-4 lg:flex-shrink-0 ">
-              <span className="text-[#191C1D] font-[Outfit] font-bold text-3xl sm:text-4xl lg:text-5xl sm:mt-0 mt-[-7px] leading-10">{aggregateRatingText(schoolData as any)}</span>
+              <span className="text-[#191C1D] font-[Outfit] font-bold text-3xl sm:text-4xl lg:text-5xl sm:mt-0 mt-[-7px] leading-10">{aggregateRatingText(schoolData as any, "N/A")}</span>
               <div className="flex flex-col items-end gap-1 sm:gap-1.5 pb-1">
                 <StarRating rating={aggregateRatingValue(schoolData as any) ?? 0} size="lg" />
                 <span className="text-[#9CA3AF] font-inter text-sm font-normal">{aggregateReviewCountText(schoolData as any)}</span>
-                {earlierReviewsText(schoolData as any) && <span className="text-[#9CA3AF] font-inter text-xs font-normal">{earlierReviewsText(schoolData as any)}</span>}
               </div>
             </div>
           </div>

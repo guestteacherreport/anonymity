@@ -3,10 +3,17 @@
 // after apply_report_aggregates() has committed, can never undo or skip the
 // counters, and swallows its own errors.
 //
-// The prompts and the "first report, then every 5th" cadence are copies of the
-// ones in lib/incrementSchoolAnalytics.ts and lib/updateTeacherAnalytics.ts
-// (which stay unedited for legacy reports), driven by the post-update totals
-// the SQL function returns.
+// The prompts are copies of the ones in lib/incrementSchoolAnalytics.ts and
+// lib/updateTeacherAnalytics.ts (which stay unedited for legacy reports). The
+// refresh schedule is new-format only (see dueForSummary) and is driven by the
+// post-update totals the SQL function returns - the school and the teacher each
+// follow their own total.
+//
+// Source data is strictly separated: the school summary reads only the five
+// school answers + the report's feedback + school_comment; the teacher summary
+// reads only the five teacher answers + the report's feedback + teacher_comment.
+// (reports.feedback is the single "Write Feedback" field of the form; there is
+// no separate school / teacher feedback column.)
 
 import { supabase } from "@/lib/supabase";
 import { openai } from "@/lib/openai";
@@ -35,12 +42,35 @@ export function teacherAggregateContext(
   return { average, risk, count };
 }
 
-function dueForSummary(total: number | null | undefined): boolean {
-  return typeof total === "number" && (total === 1 || total % 5 === 0);
+// Refresh schedule, per school and per teacher (each uses its own total):
+// the FIRST summary when the total reaches 2, then one refresh for every 3
+// further reports - totals 2, 5, 8, 11, 14, ... Total 1 never generates one.
+export const SUMMARY_FIRST_AT = 2;
+export const SUMMARY_EVERY = 3;
+
+export function dueForSummary(total: number | null | undefined): boolean {
+  return (
+    typeof total === "number" &&
+    Number.isInteger(total) &&
+    total >= SUMMARY_FIRST_AT &&
+    (total - SUMMARY_FIRST_AT) % SUMMARY_EVERY === 0
+  );
 }
 
-async function summariseSchool(schoolId: number) {
-  const { data: recentReports } = await supabase
+// What happened to one summary. "failed" is a real problem (database error,
+// AI error, invalid / empty AI output); "skipped" is a legitimate reason not to
+// write one (nothing to summarise, not due this time). Neither ever changes an
+// existing summary.
+export type SummaryOutcome =
+  | { status: "written" }
+  | { status: "skipped"; reason: string }
+  | { status: "failed"; reason: string };
+
+const failed = (reason: string): SummaryOutcome => ({ status: "failed", reason });
+const dbReason = (what: string, error: { message?: string }) => `${what}: ${error.message ?? "database error"}`;
+
+async function summariseSchool(schoolId: number): Promise<SummaryOutcome> {
+  const { data: recentReports, error: reportsError } = await supabase
     .from("reports")
     .select(
       "feedback, school_comment, rating_version, rating_staff_friendliness, rating_school_cleanliness, rating_support_level, rating_school_leadership, rating_welcoming_school_environment"
@@ -51,6 +81,7 @@ async function summariseSchool(schoolId: number) {
     .eq("feedback_only", false)
     .order("created_at", { ascending: false })
     .limit(SUMMARY_REPORT_LIMIT);
+  if (reportsError) return failed(dbReason("could not read the school's reports", reportsError));
 
   const feedbackText =
     recentReports
@@ -61,9 +92,10 @@ async function summariseSchool(schoolId: number) {
       )
       .filter(Boolean)
       .join("\n\n") || "";
-  if (!feedbackText) return;
+  if (!feedbackText) return { status: "skipped", reason: "no published feedback to summarise" };
 
-  const { data: school } = await supabase.from("schools").select("ai_summary").eq("id", schoolId).maybeSingle();
+  const { data: school, error: schoolError } = await supabase.from("schools").select("ai_summary").eq("id", schoolId).maybeSingle();
+  if (schoolError) return failed(dbReason("could not read the school", schoolError));
 
   const response = await openai.responses.create({
     model: getOpenAIModel(),
@@ -103,13 +135,23 @@ ${school?.ai_summary || "No existing feedback"}
   // raw model output is never saved and the existing summary is kept.
   const parsed = parseJsonOutput(response.output_text).summary;
   const summary = typeof parsed === "string" && parsed.trim() ? parsed : null;
-  if (!summary) return;
+  if (!summary) return failed("the AI returned no usable summary (missing, empty or not text)");
 
-  await supabase.from("schools").update({ ai_summary: summary }).eq("id", schoolId);
+  const { data: updated, error: writeError } = await supabase
+    .from("schools")
+    .update({ ai_summary: summary })
+    .eq("id", schoolId)
+    .select("id");
+  if (writeError) return failed(dbReason("could not save the school summary", writeError));
+  // Written only if exactly the intended row was updated.
+  if (!Array.isArray(updated) || updated.length !== 1) {
+    return failed(`the school summary was not saved: ${Array.isArray(updated) ? updated.length : 0} rows updated, expected 1`);
+  }
+  return { status: "written" };
 }
 
-async function summariseTeacher(teacherId: number, totalReports: number) {
-  const { data: recentReports } = await supabase
+async function summariseTeacher(teacherId: number, totalReports: number): Promise<SummaryOutcome> {
+  const { data: recentReports, error: reportsError } = await supabase
     .from("reports")
     .select(
       "feedback, teacher_comment, rating_version, rating_classroom_behavior, rating_lesson_preparedness, rating_classroom_management, rating_classroom_tidiness, rating_student_engagement"
@@ -120,6 +162,7 @@ async function summariseTeacher(teacherId: number, totalReports: number) {
     .eq("feedback_only", false)
     .order("created_at", { ascending: false })
     .limit(SUMMARY_REPORT_LIMIT);
+  if (reportsError) return failed(dbReason("could not read the teacher's reports", reportsError));
 
   const feedbackText =
     recentReports
@@ -130,13 +173,14 @@ async function summariseTeacher(teacherId: number, totalReports: number) {
       )
       .filter(Boolean)
       .join("\n\n") || "";
-  if (!feedbackText.trim()) return;
+  if (!feedbackText.trim()) return { status: "skipped", reason: "no published feedback to summarise" };
 
-  const { data: teacher } = await supabase
+  const { data: teacher, error: teacherError } = await supabase
     .from("teachers")
     .select("ai_summary, high_risk_reports, rating_avg, risk, rating_review_count")
     .eq("id", teacherId)
     .maybeSingle();
+  if (teacherError) return failed(dbReason("could not read the teacher", teacherError));
 
   const aggregate = teacherAggregateContext(teacher);
   const aggregateStats = aggregate
@@ -193,30 +237,67 @@ Return JSON only:
 
   const parsed = parseJsonOutput(response.output_text).summary;
   const summary = typeof parsed === "string" && parsed.trim() ? parsed : null;
-  if (!summary) return;
+  if (!summary) return failed("the AI returned no usable summary (missing, empty or not text)");
 
-  await supabase.from("teachers").update({ ai_summary: summary }).eq("id", teacherId);
+  const { data: updated, error: writeError } = await supabase
+    .from("teachers")
+    .update({ ai_summary: summary })
+    .eq("id", teacherId)
+    .select("id");
+  if (writeError) return failed(dbReason("could not save the teacher summary", writeError));
+  // Written only if exactly the intended row was updated.
+  if (!Array.isArray(updated) || updated.length !== 1) {
+    return failed(`the teacher summary was not saved: ${Array.isArray(updated) ? updated.length : 0} rows updated, expected 1`);
+  }
+  return { status: "written" };
 }
 
+export type SummaryOutcomes = { school: SummaryOutcome; teacher: SummaryOutcome };
+
+export const summariesFailed = (o: SummaryOutcomes) => o.school.status === "failed" || o.teacher.status === "failed";
+
+// Runs the school and teacher summaries independently and returns what happened
+// to each. It never throws (so aggregation can never be affected) and never
+// hides a failure: every failure is logged here with the ids and the reason, and
+// returned. `force` skips the refresh schedule (dueForSummary); it is used
+// only by the manual regenerate route. `reportId` is for log lines only.
 export async function generateRatingSummaries(input: {
   schoolId: number | null;
   teacherId: number | null;
   schoolTotalReports: number | null | undefined;
   teacherTotalReports: number | null | undefined;
-}) {
-  if (input.schoolId && dueForSummary(input.schoolTotalReports)) {
-    try {
-      await summariseSchool(input.schoolId);
-    } catch (error) {
-      console.error("School summary generation failed:", error);
-    }
-  }
+  force?: boolean;
+  reportId?: number | null;
+}): Promise<SummaryOutcomes> {
+  const ids = `report=${input.reportId ?? "-"} school=${input.schoolId ?? "-"} teacher=${input.teacherId ?? "-"}`;
 
-  if (input.teacherId && dueForSummary(input.teacherTotalReports)) {
-    try {
-      await summariseTeacher(input.teacherId, input.teacherTotalReports as number);
-    } catch (error) {
-      console.error("Teacher summary generation failed:", error);
+  const run = async (
+    part: "school" | "teacher",
+    id: number | null,
+    total: number | null | undefined,
+    work: () => Promise<SummaryOutcome>
+  ): Promise<SummaryOutcome> => {
+    let outcome: SummaryOutcome;
+    if (!id) outcome = { status: "skipped", reason: `no ${part}` };
+    else if (!input.force && !dueForSummary(total)) outcome = { status: "skipped", reason: "not due yet" };
+    else {
+      try {
+        outcome = await work();
+      } catch (error) {
+        outcome = failed(error instanceof Error ? error.message : String(error));
+      }
     }
-  }
+    if (outcome.status === "failed") {
+      console.error(`[AI_SUMMARY_FAILED] ${ids} part=${part} reason=${outcome.reason}`);
+    } else if (outcome.status === "skipped" && outcome.reason !== "not due yet" && outcome.reason !== `no ${part}`) {
+      console.info(`[AI_SUMMARY_SKIPPED] ${ids} part=${part} reason=${outcome.reason}`);
+    }
+    return outcome;
+  };
+
+  const school = await run("school", input.schoolId, input.schoolTotalReports, () => summariseSchool(input.schoolId as number));
+  const teacher = await run("teacher", input.teacherId, input.teacherTotalReports, () =>
+    summariseTeacher(input.teacherId as number, input.teacherTotalReports as number)
+  );
+  return { school, teacher };
 }

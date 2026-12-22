@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
+import { parseLimitParam, parsePageParam, totalPastLastPage } from "@/lib/pagination";
 
 export async function GET(req: Request) {
   try {
@@ -28,15 +29,9 @@ export async function GET(req: Request) {
     const userid = session.user.id;
     const searchQuery = searchParams.get("search") || "";
 
-    const page = parseInt(
-      searchParams.get("page") || "1",
-      10
-    );
+    const page = parsePageParam(searchParams.get("page"));
 
-    const limit = parseInt(
-      searchParams.get("limit") || "10",
-      10
-    );
+    const limit = parseLimitParam(searchParams.get("limit"));
 
     const offset = (page - 1) * limit;
 
@@ -77,7 +72,24 @@ export async function GET(req: Request) {
       .order("created_at", {
         ascending: false,
       })
+      // id breaks ties between reports created at the same instant.
+      .order("id", {
+        ascending: false,
+      })
       .range(offset, offset + limit - 1);
+
+    // A page past the last row is not a failure: no rows, the real total.
+    const pastEnd = await totalPastLastPage(error, query);
+    if (pastEnd !== null) {
+      return NextResponse.json({
+        success: true,
+        data: [],
+        total: pastEnd,
+        page,
+        limit,
+        totalPages: Math.ceil(pastEnd / limit),
+      });
+    }
 
     if (error) {
       return NextResponse.json(
@@ -93,7 +105,12 @@ export async function GET(req: Request) {
     return NextResponse.json({
       success: true,
 
-      data: data || [],
+      // The ai_summary_* failure columns are admin-only; the submitter must
+      // never receive them. Every other field is returned exactly as before.
+      data: (data || []).map(
+        // eslint-disable-next-line @typescript-eslint/no-unused-vars
+        ({ ai_summary_school_error, ai_summary_teacher_error, ai_summary_failed_at, ...row }: Record<string, unknown>) => row
+      ),
 
       total: count || 0,
 

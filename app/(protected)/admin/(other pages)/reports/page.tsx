@@ -19,6 +19,15 @@ import {
 import { useState, useEffect, useRef, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import toast from "react-hot-toast";
+import AiSummaryErrorModal from "@/app/components/AiSummaryErrorModal";
+import {
+  approveReport,
+  rejectReport,
+  createBusyTracker,
+  hasSummaryFailure,
+  retrySummaryFailures,
+  retryView,
+} from "@/lib/reportActions";
 
 // ─── Icon Components ──────────────────────────────────────────────────────────
 
@@ -81,19 +90,22 @@ function ReportsPageContent() {
   const [currentPage, setCurrentPage] = useState(1);
   const [selectedReport, setSelectedReport] = useState<Report | null>(null);
   const [total, setTotal] = useState(0);
-  // Every in-flight approve/reject, keyed "approve-<id>" / "reject-<id>". A Set
-  // (not one string) so several rows can be processed at once without one
-  // request's completion clearing another's spinner or re-enabling its button.
+  // Every in-flight approve/reject, keyed "approve-<id>" / "reject-<id>"
+  // (lib/reportActions.ts). Per-request keys, so one request settling never
+  // clears or re-enables another row.
   const [busyActions, setBusyActions] = useState<Set<string>>(() => new Set());
+  // Created once (lazy state, not a ref read during render).
+  const [tracker] = useState(() => createBusyTracker(setBusyActions));
   const isBusy = (key: string) => busyActions.has(key);
-  const startAction = (key: string) =>
-    setBusyActions((prev) => new Set(prev).add(key));
-  const endAction = (key: string) =>
-    setBusyActions((prev) => {
-      const next = new Set(prev);
-      next.delete(key);
-      return next;
-    });
+  // "AI Summary Error" popup: which report is open, whether a retry is running
+  // and the message of the last failed retry. The failure itself lives on the
+  // report row (loaded from the database), so it survives a refresh.
+  const [summaryErrorId, setSummaryErrorId] = useState<string | null>(null);
+  const [retryingSummaryId, setRetryingSummaryId] = useState<string | null>(null);
+  const [summaryRetryError, setSummaryRetryError] = useState<string | null>(null);
+  const summaryReport = summaryErrorId
+    ? (paginated.find((r) => String(r.id) === summaryErrorId) ?? null)
+    : null;
   const [itemsPerPage, setItemsPerPage] = useState(DEFAULT_PAGE_SIZE);
 
   const ReportDetails = () => {
@@ -180,57 +192,62 @@ function ReportsPageContent() {
     );
   };
 
+  const actionDeps = {
+    fetchFn: (url: string, init: { method: string }) => fetch(url, init),
+    tracker,
+    notify: {
+      success: (m: string) => toast.success(m),
+      error: (m: string) => toast.error(m),
+      info: (m: string) => toast(m, { duration: 7000 }),
+    },
+    onStatus: (reportId: number, status: 2 | 3) =>
+      setPaginated((prev) => prev.map((r: any) => (r.id === reportId ? { ...r, status } : r))),
+    // Close the side panel only if it is still showing the report just handled.
+    onSettled: (reportId: number) =>
+      setSelectedReport((cur) => (cur && String(cur.id) === String(reportId) ? null : cur)),
+  };
+
   const handleApproveReport = async (reportId: number, e: React.MouseEvent) => {
     e.stopPropagation();
-    const key = `approve-${reportId}`;
-    if (isBusy(key)) return;
-    startAction(key);
-    try {
-      const response = await fetch(`/api/reports/${reportId}/approve`, { method: "POST" });
-      // The server explains refusals (for example a paused older-format
-      // report). "AGGREGATION_PENDING" means the report WAS approved and
-      // published and only its rating counts will be retried automatically.
-      const data = response.ok ? null : await response.json().catch(() => null);
-      if (!response.ok && data?.error !== "AGGREGATION_PENDING") {
-        throw new Error(data?.message || "Failed to approve report");
-      }
-      setPaginated((prev) =>
-        prev.map((r: any) => (r.id === reportId ? { ...r, status: 2 } : r))
-      );
-      if (data?.error === "AGGREGATION_PENDING") {
-        toast(data.message, { duration: 7000 });
-      } else {
-        toast.success("Report request Approved!");
-      }
-    } catch (err) {
-      console.error("Error approving report:", err);
-      toast.error(err instanceof Error ? err.message : "Failed to approve report");
-    } finally {
-      endAction(key);
-      // Close the side panel only if it is still showing the report just handled.
-      setSelectedReport((cur) => (cur && String(cur.id) === String(reportId) ? null : cur));
-    }
+    await approveReport(reportId, actionDeps);
   };
 
   const handleRejectReport = async (reportId: number, e: React.MouseEvent) => {
     e.stopPropagation();
-    const key = `reject-${reportId}`;
-    if (isBusy(key)) return;
-    startAction(key);
+    await rejectReport(reportId, actionDeps);
+  };
+
+  // Synchronous guard: state is stale until the next render, a ref is not.
+  const retryLock = useRef(false);
+  const handleRetrySummaries = async () => {
+    if (!summaryReport || retryLock.current) return;
+    retryLock.current = true;
+    const id = String(summaryReport.id);
+    setRetryingSummaryId(id);
+    setSummaryRetryError(null);
+    let result;
     try {
-      const response = await fetch(`/api/reports/${reportId}/reject`, { method: "POST" });
-      if (!response.ok) throw new Error("Failed to reject report");
-      setPaginated((prev) =>
-        prev.map((r: any) => (r.id === reportId ? { ...r, status: 3 } : r))
-      );
-    } catch (err) {
-      console.error("Error rejecting report:", err);
+      result = await retrySummaryFailures(Number(id), actionDeps.fetchFn);
     } finally {
-      toast.error("Report request Rejected!");
-      endAction(key);
-      // Close the side panel only if it is still showing the report just handled.
-      setSelectedReport((cur) => (cur && String(cur.id) === String(reportId) ? null : cur));
+      retryLock.current = false;
     }
+    // Keep the row in step with what is STILL failing (null = unknown, keep).
+    if (result.summaryErrors) {
+      const e = result.summaryErrors;
+      setPaginated((prev) =>
+        prev.map((r) =>
+          String(r.id) === id
+            ? { ...r, ai_summary_school_error: e.school ?? null, ai_summary_teacher_error: e.teacher ?? null }
+            : r
+        )
+      );
+    }
+    setRetryingSummaryId(null);
+    const view = retryView(result);
+    if (view.toast === "success") toast.success(view.message);
+    else toast.error(view.message);
+    setSummaryRetryError(view.errorText);
+    if (view.close) setSummaryErrorId(null);
   };
 
   useEffect(() => {
@@ -239,6 +256,11 @@ function ReportsPageContent() {
     const controller = new AbortController();
 
     const fetchReports = async () => {
+      // The list is about to change (page, filters, search or page size): close
+      // the AI Summary Error popup and forget its report, so going back to the
+      // previous page can never reopen a stale popup.
+      setSummaryErrorId(null);
+      setSummaryRetryError(null);
       setRefreshing(true);
       try {
         const params = new URLSearchParams({
@@ -525,6 +547,14 @@ function ReportsPageContent() {
                               </button>
                             </>
                           )}
+                          {hasSummaryFailure(report) && (
+                            <button
+                              onClick={() => { setSummaryRetryError(null); setSummaryErrorId(String(report.id)); }}
+                              className="cursor-pointer flex items-center justify-center h-8 sm:h-9 px-2 sm:px-3 rounded-md border border-[#FECACA] bg-[#FEF2F2] font-inter font-medium text-[11px] sm:text-[12px] text-[#991B1B] hover:opacity-80 transition-opacity whitespace-nowrap"
+                            >
+                              AI Summary Error
+                            </button>
+                          )}
                           <button
                             onClick={() => setSelectedReport(report)}
                             className="cursor-pointer flex items-center justify-center h-8 sm:h-9 px-2 sm:px-3.5 rounded-md border border-[#EFF0F2] bg-white font-inter font-normal text-[12px] sm:text-[14px] text-black opacity-80 tracking-[-0.2px] hover:opacity-100 transition-opacity"
@@ -550,6 +580,16 @@ function ReportsPageContent() {
           onPageChange={setCurrentPage}
         />
       </div>
+
+      {summaryReport && hasSummaryFailure(summaryReport) && (
+        <AiSummaryErrorModal
+          report={summaryReport}
+          retrying={retryingSummaryId === String(summaryReport.id)}
+          lastError={summaryRetryError}
+          onRetry={handleRetrySummaries}
+          onClose={() => setSummaryErrorId(null)}
+        />
+      )}
 
       {/* Dark backdrop overlay */}
       <div

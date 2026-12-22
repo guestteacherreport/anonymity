@@ -14,8 +14,10 @@
 // A function result of applied:false is not a failure, a success never touches
 // the counter, and the approve route's immediate retry counts as ONE event.
 
+import { runAfterResponse } from "@/lib/backgroundTask";
 import { supabase } from "@/lib/supabase";
-import { generateRatingSummaries } from "@/lib/ratingSummaries";
+import { dueForSummary, generateRatingSummaries, summariesFailed } from "@/lib/ratingSummaries";
+import { NOT_SCHEDULED_REASON, recordSummaryOutcomes } from "@/lib/summaryFailures";
 import { AUTO_RETRY_LIMIT } from "@/lib/reviewQuestions";
 
 // Shared with the admin UI (lib/reviewQuestions.ts) so both agree on when a
@@ -45,23 +47,94 @@ export async function applyAggregates(reportId: number, month: string): Promise<
   return (data ?? { applied: false }) as AggregateResult;
 }
 
+export type ReportRef = { id: number; school_id?: number | null; teacher_id?: number | null };
+
+function summaryInputFor(report: ReportRef, result: AggregateResult) {
+  return {
+    schoolId: report.school_id ?? null,
+    teacherId: report.teacher_id ?? null,
+    schoolTotalReports: result.school_total_reports,
+    teacherTotalReports: result.teacher_total_reports,
+  };
+}
+
+// Run the summaries and make the outcome visible. generateRatingSummaries never
+// throws and logs each failure itself ([AI_SUMMARY_FAILED] ... part=... reason=...);
+// this adds one line with the duration and the outcome of both parts. Nothing
+// here can reach aggregation: it runs only after the counting has committed.
+export async function runSummariesLogged(report: ReportRef, result: AggregateResult): Promise<void> {
+  const started = Date.now();
+  const ids = `report=${report.id} school=${report.school_id ?? "-"} teacher=${report.teacher_id ?? "-"}`;
+  try {
+    const outcome = await generateRatingSummaries({ ...summaryInputFor(report, result), reportId: report.id });
+    // Persist any failure so the admin can see it (and retry) after a refresh.
+    // Never throws and writes only the three ai_summary_* columns.
+    await recordSummaryOutcomes(report.id, outcome);
+    const line = `[AI_SUMMARY_DONE] ${ids} durationMs=${Date.now() - started} school=${outcome.school.status} teacher=${outcome.teacher.status}`;
+    if (summariesFailed(outcome)) console.error(line);
+    else console.info(line);
+  } catch (error) {
+    console.error(`[AI_SUMMARY_FAILED] ${ids} durationMs=${Date.now() - started} reason=${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+// The summaries could not even be started: record a failure for each part that
+// was due, so the admin sees the button (parts not due this time are not
+// failures). Awaited so the write finishes before the response; never throws.
+async function recordNotScheduled(report: ReportRef, result: AggregateResult): Promise<void> {
+  console.error(
+    `[AI_SUMMARY_FAILED] report=${report.id} school=${report.school_id ?? "-"} teacher=${report.teacher_id ?? "-"}: could not be scheduled`
+  );
+  const failed = { status: "failed", reason: NOT_SCHEDULED_REASON } as const;
+  await recordSummaryOutcomes(report.id, {
+    ...(report.school_id && dueForSummary(result.school_total_reports) ? { school: failed } : {}),
+    ...(report.teacher_id && dueForSummary(result.teacher_total_reports) ? { teacher: failed } : {}),
+  });
+}
+
+// Schedule the summaries to run after the response. Returns false (and logs)
+// when scheduling is impossible (and records the failure). Never throws.
+export async function scheduleSummaries(report: ReportRef, result: AggregateResult): Promise<boolean> {
+  if (!result.applied) return true;
+  const ok = runAfterResponse(`summaries report=${report.id}`, () => runSummariesLogged(report, result));
+  if (!ok) await recordNotScheduled(report, result);
+  return ok;
+}
+
+// Cron variant: ONE after-response task runs the summaries of every report the
+// run just counted, one report at a time (same order they were counted), so a
+// big batch can't fan out into unbounded parallel OpenAI calls. Each report goes
+// through the same runSummariesLogged as everywhere else (outcomes, logging and
+// failure recording). If the task can't be scheduled, every report that had a
+// due summary gets the same "could not be started" failure. Never throws.
+export async function scheduleSummariesBatch(
+  items: { report: ReportRef; result: AggregateResult }[]
+): Promise<boolean> {
+  const applied = items.filter((i) => i.result.applied);
+  if (applied.length === 0) return true;
+  const ok = runAfterResponse(`summaries batch reports=${applied.length}`, async () => {
+    for (const { report, result } of applied) await runSummariesLogged(report, result);
+  });
+  if (!ok) for (const { report, result } of applied) await recordNotScheduled(report, result);
+  return ok;
+}
+
 // Aggregate, then (best-effort) refresh the AI summaries. Throws only when the
 // aggregation itself fails.
+// deferSummaries (request handlers): return as soon as the ratings are counted
+// and DO NOT touch summaries here; the caller schedules them with
+// scheduleSummaries() once aggregation is known to have succeeded, so a
+// scheduling problem can never look like an aggregation failure. Cron/repair
+// keep the default (wait).
 export async function runAggregation(
-  report: { id: number; school_id?: number | null; teacher_id?: number | null },
-  month: string
+  report: ReportRef,
+  month: string,
+  opts: { deferSummaries?: boolean } = {}
 ): Promise<AggregateResult> {
   const result = await applyAggregates(report.id, month);
-
-  if (result.applied) {
-    await generateRatingSummaries({
-      schoolId: report.school_id ?? null,
-      teacherId: report.teacher_id ?? null,
-      schoolTotalReports: result.school_total_reports,
-      teacherTotalReports: result.teacher_total_reports,
-    });
+  if (result.applied && !opts.deferSummaries) {
+    await runSummariesLogged(report, result);
   }
-
   return result;
 }
 
@@ -90,18 +163,23 @@ export async function recordAggregationFailure(reportId: number): Promise<number
 // Approve route: up to two attempts. Either one succeeding records nothing; both
 // failing records exactly one failed event.
 export async function aggregateWithOneRetry(
-  report: { id: number; school_id?: number | null; teacher_id?: number | null },
-  month: string
-): Promise<{ ok: true } | { ok: false; error: unknown }> {
+  report: ReportRef,
+  month: string,
+  opts: { deferSummaries?: boolean } = {}
+): Promise<{ ok: true; result: AggregateResult } | { ok: false; error: unknown }> {
   let lastError: unknown;
   for (let attempt = 1; attempt <= 2; attempt++) {
+    let result: AggregateResult;
     try {
-      await runAggregation(report, month);
-      return { ok: true };
+      result = await runAggregation(report, month, opts);
     } catch (error) {
       lastError = error;
       console.error(`Aggregation attempt ${attempt} failed for report ${report.id}:`, error);
+      continue;
     }
+    // Aggregation is committed. Anything below is outside the retry loop.
+    if (opts.deferSummaries) await scheduleSummaries(report, result);
+    return { ok: true, result };
   }
   await recordAggregationFailure(report.id);
   return { ok: false, error: lastError };
@@ -111,7 +189,11 @@ export async function aggregateWithOneRetry(
 // first with NEVER-ATTEMPTED reports before any retried one (NULLS FIRST), so a
 // report that keeps failing can't starve newer ones, and reports at the cap are
 // skipped (and counted so they are not forgotten).
-export async function repairUnaggregatedReports(): Promise<{
+// onApplied (cron): when given, summaries are NOT run inline; each newly counted
+// report is handed to the callback so the caller can schedule them together.
+export async function repairUnaggregatedReports(
+  opts: { onApplied?: (report: ReportRef, result: AggregateResult) => void } = {}
+): Promise<{
   repaired: number;
   failed: number;
   capped: number;
@@ -138,8 +220,13 @@ export async function repairUnaggregatedReports(): Promise<{
   } else {
     for (const report of candidates ?? []) {
       try {
-        const result = await runAggregation(report, monthOf(report.published_at));
-        if (result.applied) summary.repaired++;
+        const result = await runAggregation(report, monthOf(report.published_at), {
+          deferSummaries: !!opts.onApplied,
+        });
+        if (result.applied) {
+          summary.repaired++;
+          opts.onApplied?.(report, result);
+        }
       } catch (repairError) {
         summary.failed++;
         console.error(`Repair of report ${report.id} failed:`, repairError);

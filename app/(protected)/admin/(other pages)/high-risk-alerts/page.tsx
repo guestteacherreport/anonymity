@@ -1,6 +1,7 @@
 'use client';
 
 import { colors, getTeacherColor } from "@/lib/function";
+import { alertRatingReviewsText, alertTeacherRatingText } from "@/lib/reviewQuestions";
 import { ChevronLeftIcon, ChevronRightIcon } from "@/lib/icons";
 import { Report } from "@/lib/types";
 import Link from "next/link";
@@ -171,9 +172,9 @@ export default function HighRiskAlertsPage() {
                         <div className="flex items-center gap-1">
                           <Link href={`/admin/schools/${teacher.school_id}`} className="font-inter text-sm text-[#0171f9]">{teacher.school_name}</Link>
                           <span className="font-inter text-sm text-[#6B727F]">•</span>
-                          <span className="font-inter text-sm text-[#353941]">Total {teacher.total_reports} {teacher.total_reports === 1 ? 'report' : 'reports'}</span>
-                          <span className="font-inter text-sm text-[#6B727F]">•</span>
-                          <span className="font-inter font-medium text-sm text-[#ec4143]">{(teacher.highRiskPercentage).toFixed(2)}% High Risk</span>
+                          <span className="font-inter font-medium text-sm text-[#ec4143]">Teacher Rating: {alertTeacherRatingText(teacher)}</span>
+                            <span className="font-inter text-sm text-[#6B727F]">•</span>
+                            <span className="font-inter text-sm text-[#353941]">Rating Reviews: {alertRatingReviewsText(teacher)}</span>
                         </div>
                       </div>
                       <p className="max-w-[70%] font-inter font-normal text-sm text-[#353941]">{teacher.ai_summary}</p>

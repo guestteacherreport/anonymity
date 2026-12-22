@@ -160,6 +160,9 @@ const INTERNAL_KEYS = [
   "rating_aggregated_at",
   "rating_aggregation_attempts",
   "rating_aggregation_last_attempt_at",
+  "ai_summary_school_error",
+  "ai_summary_teacher_error",
+  "ai_summary_failed_at",
 ];
 
 const KNOWN_KEYS = new Set([

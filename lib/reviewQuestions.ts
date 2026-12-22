@@ -131,7 +131,7 @@ export type Risk = "Low" | "Medium" | "High";
 
 // Low >= 4, Medium >= 3 and < 4, High < 3, decided on the EXACT average - never
 // on the truncated number shown to users. 3.999 is Medium even though it is
-// displayed as 3.99, and 4.000 is Low. Display truncation (truncatedAverage /
+// displayed as 3.9, and 4.000 is Low. Display formatting (truncatedAverage /
 // formatAggregateRating) and risk are separate calculations.
 export function classifyRisk(average: number): Risk {
   if (average >= 4) return "Low";
@@ -164,19 +164,23 @@ export function classifyRiskFromTotals(total: number, count: number): Risk {
 
 // ── Display ─────────────────────────────────────────────────────────────────
 
-// Aggregate (teacher / school) ratings are DISPLAYED truncated (never rounded) to
-// one decimal: 3.60 -> "3.6", 4.00 -> "4.0", 3.89 -> "3.8", 3.99 -> "3.9",
-// 4.56 -> "4.5". This is the one formatter for every aggregate rating shown on
-// screen. It changes only the text: stored values, sums, counts and risk are not
-// touched (risk is decided on the exact totals, see classifyRiskFromTotals).
+// Aggregate (teacher / school) ratings are DISPLAYED to one decimal by TRUNCATION,
+// never rounding: the first decimal is kept and everything after it is dropped.
+// 3.84 -> "3.8", 3.86 -> "3.8", 3.96 -> "3.9", 3.99 -> "3.9", 4.00 -> "4.0",
+// 4.96 -> "4.9", 2.99 -> "2.9". A value below 4 can therefore never be shown as 4.0.
+// This is the one formatter for every aggregate rating shown on screen. It changes
+// only the text: stored values, sums, counts and risk are not touched (risk is
+// decided on the exact totals, see classifyRiskFromTotals), and the Browse "4+"
+// filter compares the exact average (rating_avg >= 4), not this text.
 export function formatAggregateRating(value: number | string | null | undefined): string {
   if (value === null || value === undefined || value === "") return "";
   const n = typeof value === "string" ? Number(value) : value;
   if (!Number.isFinite(n)) return "";
-  // toFixed(6) first absorbs binary floating point noise (3.6 * 10 =
-  // 36.00000000000001, 2.9 * 10 = 28.999999999999996) without ever rounding a
-  // real second decimal up: that would need six matching digits.
-  const tenths = Math.floor(Number((n * 10).toFixed(6)));
+  // toFixed(6) first absorbs binary floating point noise (3.85 * 100 =
+  // 385.00000000000006, 2.9 * 100 = 289.99999999999994) without ever turning a
+  // real third decimal into a second one: that would need six matching digits.
+  const hundredths = Math.floor(Number((n * 100).toFixed(6)));
+  const tenths = Math.floor(hundredths / 10);
   return (tenths / 10).toFixed(1);
 }
 
@@ -283,8 +287,8 @@ export function reviewHeadlineAverage(
 //    number of new-format reviews behind it (null / 0 until the first one);
 //  - avg_rating / (total_reports - rating_review_count)  the legacy rating and
 //    the number of legacy reviews. The legacy publishers never mix the two.
-// The headline is the new rating as soon as one new-format review is counted,
-// otherwise the legacy rating exactly as before.
+// The headline is the new rating once one new-format review is counted; until
+// then there is no rating (N/A). The legacy rating is never shown as one.
 
 // Any row (or interface) that carries some of these columns; no index signature
 // is required, so typed teacher / school objects can be passed without a cast.
@@ -321,19 +325,37 @@ export function legacyRatingValue(row: AggregateRow): number | null {
   return num(row.avg_rating);
 }
 
-// The headline number: the new rating when there is one, else the legacy rating.
+// The headline number: the version-2 rating, or null when the teacher / school
+// has no version-2 rating review yet. Legacy (version 1) data is NEVER a
+// fallback: avg_rating and the old Yes / Maybe / No answers do not make a rating.
 export function aggregateRatingValue(row: AggregateRow): number | null {
-  if (!row) return null;
-  return hasNewRatings(row) ? num(row.rating_avg) : num(row.avg_rating);
+  if (!row || !hasNewRatings(row)) return null;
+  return num(row.rating_avg);
 }
 
-// The review count that belongs to the headline number.
+// "Rating Reviews": the number of version-2 reviews behind the rating. Legacy
+// reports never add to it (use total_reports for the all-versions "Total Reports").
 export function aggregateReviewCount(row: AggregateRow): number {
-  if (!row) return 0;
-  return hasNewRatings(row) ? newReviewCount(row) : Math.max(0, num(row.total_reports) ?? 0);
+  return newReviewCount(row);
 }
 
-// Text for the big rating number: one decimal, truncated, for new and legacy
+// High-Risk Alerts card text, from the values the alerts API already returns
+// (teachers.rating_avg / rating_review_count). Nothing is calculated here.
+// The rating uses the shared one-decimal truncation (formatAggregateRating).
+// Every listed teacher is High risk (exact average below 3.00) and truncation
+// never rounds up, so the card can never read "3.0" next to a High Risk badge
+// (2.99 -> "2.9") and needs no special case. Missing / invalid -> "N/A".
+export function alertTeacherRatingText(teacher: { rating_avg?: unknown } | null | undefined): string {
+  const text = formatAggregateRating(teacher?.rating_avg as number | string | null | undefined);
+  return text ? `${text} out of 5` : "N/A";
+}
+
+export function alertRatingReviewsText(teacher: { rating_review_count?: unknown } | null | undefined): string {
+  const n = num(teacher?.rating_review_count);
+  return n === null || n < 0 ? "N/A" : String(Math.floor(n));
+}
+
+// Text for the big rating number: one decimal (truncated), for new and legacy
 // ratings alike (see formatAggregateRating).
 export function aggregateRatingText(row: AggregateRow, fallback = ""): string {
   const v = aggregateRatingValue(row);
@@ -357,11 +379,10 @@ export function earlierReviewsText(row: AggregateRow, kind: "school" | "teacher"
     : `Earlier reviews: ${formatAggregateRating(value)} (${reviews})`;
 }
 
-// "12 reviews" for a legacy-only headline, and the count of reviews behind the
-// new rating once it is the headline (earlier reviews are listed separately).
+// "3 rating reviews": the count of version-2 rating reviews behind the rating.
 export function aggregateReviewCountText(row: AggregateRow): string {
   const count = aggregateReviewCount(row);
-  const noun = count === 1 ? "review" : "reviews";
+  const noun = count === 1 ? "rating review" : "rating reviews";
   return `${count} ${noun}`;
 }
 

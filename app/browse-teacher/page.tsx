@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { aggregateRatingText, aggregateRatingValue, aggregateReviewCount, earlierReviewsText, hasNewRatings } from "@/lib/reviewQuestions";
+import { aggregateRatingText, aggregateRatingValue, aggregateReviewCount, hasNewRatings } from "@/lib/reviewQuestions";
 import Header from "../components/Header";
 import Footer from "../components/Footer";
 import BrowseListFallback from "../components/BrowseListFallback";
@@ -95,10 +95,8 @@ interface Teacher {
   ai_summary: string;
   city: string;
   state: string;
-  subject: string;
+  subject?: string;
   risk: string;
-  avg_rating: number;
-  display_avg_rating?: number | null;
   rating_avg?: number | null;
   rating_review_count?: number | null;
   return_to_teacher_percentage: number;
@@ -194,7 +192,7 @@ function TeacherCard({ teacher, listState, onNavigate }: { teacher: Teacher; lis
                 {teacher.subject}
               </span>} */}
             </div>
-            {teacher?.risk && <span className={`flex-shrink-0 h-fit inline-flex px-2 py-1 w-fit rounded font-[Inter] text-xs font-semibold leading-[15px] ${sentimentStyle.bg} ${sentimentStyle.text}`}>
+            {teacher?.risk && hasNewRatings(teacher as any) && <span className={`flex-shrink-0 h-fit inline-flex px-2 py-1 w-fit rounded font-[Inter] text-xs font-semibold leading-[15px] ${sentimentStyle.bg} ${sentimentStyle.text}`}>
               {teacher?.risk == "High" ? "Negative" : teacher?.risk == "Low" ? "Positive" : "Neutral"}
             </span>}
           </div>
@@ -206,9 +204,9 @@ function TeacherCard({ teacher, listState, onNavigate }: { teacher: Teacher; lis
               <span className="text-[#434654] font-[Inter] text-xs font-normal leading-[13px] sm:leading-[15px] opacity-80">Avg Rating</span>
               <div className="flex justify-left items-center gap-1 mt-1">
                 <span className="font-[Inter] text-base sm:text-lg font-semibold leading-6 sm:leading-7" style={{ color: aggregateReviewCount(teacher as any) ? ratingColor : "" }}>
-                  {aggregateReviewCount(teacher as any) ? aggregateRatingText(teacher as any, "0") : "N/A"}
+                  {aggregateRatingText(teacher as any, "N/A")}
                 </span>
-                {teacher.total_reports ? <div className="hidden sm:flex">
+                {hasNewRatings(teacher as any) ? <div className="hidden sm:flex">
                   <StarOutlineIcon color={ratingColor} />
                 </div>  :""}
               </div>
@@ -222,13 +220,10 @@ function TeacherCard({ teacher, listState, onNavigate }: { teacher: Teacher; lis
             </div>
             <div className="w-px h-[52px] bg-[#DADADA] opacity-40 flex-shrink-0" />
             <div className="flex flex-col flex-1 p-2 sm:p-2.5 rounded-lg bg-white">
-              <span className="text-[#434654] font-[Inter] text-xs font-normal leading-[13px] sm:leading-[15px] tracking-[-0.5px] opacity-80">{hasNewRatings(teacher as any) ? "New reviews" : "Reviews"}</span>
+              <span className="text-[#434654] font-[Inter] text-xs font-normal leading-[13px] sm:leading-[15px] tracking-[-0.5px] opacity-80">Rating Reviews</span>
               <span className="text-[#191C1D] font-[Inter] text-base sm:text-lg font-semibold leading-6 sm:leading-7 mt-1">{aggregateReviewCount(teacher as any) || "0"}</span>
             </div>
           </div>
-          {earlierReviewsText(teacher as any, "teacher") && (
-            <p className="text-[#434654] font-[Inter] text-xs font-normal leading-[15px] opacity-80">{earlierReviewsText(teacher as any, "teacher")}</p>
-          )}
 
           <div className="h-px w-full bg-[#DADADA] opacity-40" />
 
@@ -421,7 +416,6 @@ function BrowseTeacherContent() {
                       { label: "3.0+", icon: <ThreeStars />, value: 3 },
                       { label: "2.0+", icon: <TwoStars />, value: 2 },
                       { label: "1.0+", icon: <OneStar />, value: 1 },
-                      { label: "0.0+", icon: "", value: 0.0 },
                     ].map((item: ObjectType) => (
                       <label
                         key={item.label}

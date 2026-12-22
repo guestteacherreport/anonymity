@@ -12,6 +12,11 @@ const FAKES = {
   "@/lib/apiAuth": fake("apiauth"),
   "@/lib/publishReport": fake("publishreport"),
   "@/lib/ratedReportAggregation": fake("aggregation"),
+  "@/lib/backgroundTask": fake("background"),
+  "next-auth": fake("nextauth"),
+  "next/server": fake("nextserver"),
+  "@/lib/auth": fake("authoptions"),
+  "@/lib/ratingSummaries": fake("summaries"),
 };
 
 export async function resolve(specifier, context, nextResolve) {

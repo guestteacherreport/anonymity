@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
 import { getCurrentSession, hasSchoolReportAccess } from "@/lib/schoolAccess";
+import { parseLimitParam, parsePageParam, totalPastLastPage } from "@/lib/pagination";
 
 export async function GET(
   req: NextRequest,
@@ -34,8 +35,8 @@ export async function GET(
     // =========================
     // QUERY PARAMS
     // =========================
-    const page = parseInt(req.nextUrl.searchParams.get("page") || "1");
-    const limit = parseInt(req.nextUrl.searchParams.get("limit") || "10");
+    const page = parsePageParam(req.nextUrl.searchParams.get("page"));
+    const limit = parseLimitParam(req.nextUrl.searchParams.get("limit"));
 
     const status =
       req.nextUrl.searchParams.get("status") || "All";
@@ -58,6 +59,7 @@ export async function GET(
       .eq("status", 2)
       .eq("feedback_only", false)
       .not("published_at", "is", null)
+      .eq("rating_version", 2)
       .eq("school_id", id);
       
     // =========================
@@ -80,9 +82,18 @@ export async function GET(
       error: reportsError,
     } = await reportsQuery
       .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
       .range(offset, offset + limit - 1);
 
     if (reportsError) {
+      const pastEnd = await totalPastLastPage(reportsError, reportsQuery);
+      if (pastEnd !== null) {
+        return NextResponse.json({
+          success: true,
+          reports: [],
+          pagination: { page, limit, total: pastEnd, totalPages: Math.ceil(pastEnd / limit) },
+        });
+      }
       return NextResponse.json(
         {
           success: false,

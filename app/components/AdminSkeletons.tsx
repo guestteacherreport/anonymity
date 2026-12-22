@@ -122,7 +122,7 @@ export const SchoolsListSkeleton = () => (
   <AdminListSkeleton
     title="Schools"
     label="Loading schools..."
-    columns={["School Name", "Association", "School Year", "Location", "Teachers", "Risk", "Reports", "Actions"]}
+    columns={["School Name", "Association", "School Year", "Location", "Teachers", "Risk", "Rating Reviews", "Actions"]}
     action
   />
 );

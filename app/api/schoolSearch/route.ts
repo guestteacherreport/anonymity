@@ -10,6 +10,9 @@ const DEFAULT_LIMIT = 10;
 const SEARCH_LIMIT = 50;
 const MAX_LIMIT = 100;
 
+export const SCHOOL_SEARCH_COLUMNS =
+  "id, school_name, city, state, street_address, zipcode, school_association, school_district_name, grade_level";
+
 export async function GET(req: NextRequest) {
   try {
     const search = req.nextUrl.searchParams.get("search") || "";
@@ -24,9 +27,12 @@ export async function GET(req: NextRequest) {
     );
     const offset = (page - 1) * limit;
 
+    // Explicit columns (not "*"): unauthenticated endpoint. Used by the Submit
+    // Report and Calendar school pickers only (name, location, address, district,
+    // association and grade levels).
     let query = supabase
       .from("schools")
-      .select("*", { count: "exact" });
+      .select(SCHOOL_SEARCH_COLUMNS, { count: "exact" });
 
     // Search by school name
     if (isSearching) {

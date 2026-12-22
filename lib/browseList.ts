@@ -64,7 +64,7 @@ const MAX_PAGE = 10_000_000;
 const MAX_LOCATION_CHARS = 100;
 
 export const SCHOOL_GRADE_OPTIONS = ["Pre-K", "Elementary", "Middle School", "High School", "Special Ed"] as const;
-export const RATING_OPTIONS = [4, 3, 2, 1, 0] as const;
+export const RATING_OPTIONS = [4, 3, 2, 1] as const;
 
 export type BrowseKind = "school" | "teacher";
 
@@ -116,7 +116,7 @@ export function parseBrowseState(params: ParamReader, kind: BrowseKind): BrowseS
     new Set(
       params
         .getAll("rating")
-        .map((r) => (/^[0-4]$/.test(r.trim()) ? Number(r.trim()) : NaN))
+        .map((r) => (/^[1-4]$/.test(r.trim()) ? Number(r.trim()) : NaN))
         .filter((n) => !Number.isNaN(n))
     )
   ).sort((a, b) => b - a);

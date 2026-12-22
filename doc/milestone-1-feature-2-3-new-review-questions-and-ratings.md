@@ -88,18 +88,24 @@ For new reviews:
 -   Keep sufficient precision in stored/calculated values. Teacher and
     school running totals are stored exactly (sum and count of votes).
 -   **Approved decision (display):** an aggregate Teacher or School
-    Rating is shown **truncated** to exactly two decimal places, never
-    rounded. 4.126 displays as 4.12, 3.996 as 3.99, 3.995 as 3.99, 2.999
-    as 2.99. The stored `rating_avg` / `display_avg_rating` columns hold
-    this truncated value (`trunc(div(sum * 100, count) / 100, 2)`).
+    Rating is shown **truncated to one decimal place**, never rounded:
+    the first decimal is kept and everything after it is dropped. 3.84
+    displays as 3.8, 3.86 as 3.8, 3.96 as 3.9, 3.99 as 3.9, 4.00 as 4.0,
+    2.99 as 2.9. A value below 4 therefore never shows as 4.0. The stored
+    `rating_avg` column holds the exact average truncated to two decimals
+    (`trunc(div(sum * 100, count) / 100, 2)`); the one-decimal truncation
+    is applied only when the value is displayed (`formatAggregateRating`).
 -   **Approved decision (risk):** risk is decided on the **exact,
     unrounded** average, never on the truncated display value. Low:
     exact average >= 4. Medium: >= 3 and < 4. High: < 3. So 3.996 is
-    displayed as 3.99 and is Medium, and 3.999 is Medium even though no
+    displayed as 3.9 and is Medium, and 3.999 is Medium even though no
     higher figure is shown. The database compares `sum >= 4 * count` and
     `sum >= 3 * count` (cross-multiplication, no division).
 -   Display truncation and risk classification are two separate
-    calculations that share no intermediate value.
+    calculations that share no intermediate value. The Browse "4+"
+    rating filter also uses the exact stored average (>= 4), so a
+    teacher or school displayed as 3.9 (exact 3.96-3.99) is not
+    included in "4+".
 -   Do not calculate Teacher Rating from "Would you return to this
     teacher?".
 -   Do not calculate School Rating from teacher answers.

@@ -10,7 +10,17 @@ export async function GET(
 
     const { data: teacher, error: teacherError } = await supabase
       .from("teachers")
-      .select("*, schools(school_name)")
+      // Explicit columns (not "*"): public endpoint. The profile page needs the
+      // name, school, location, the aggregate rating fields and the yes / no /
+      // maybe counters behind the percentages computed below; the counters
+      // themselves are not sent back. `subject` is not selected: no code or
+      // migration in this repository confirms a teachers.subject column, and
+      // selecting a missing column fails the whole request with a 500
+      // (tests/browse-teachers-columns.test.mjs). The page already renders the
+      // subject only when the field is present.
+      .select(
+        "id, name, school_id, city, state, total_reports, rating_avg, rating_review_count, teacher_yes, teacher_no, teacher_maybe, schools(school_name)"
+      )
       .eq("id", id)
       .single();
 
@@ -31,6 +41,7 @@ export async function GET(
       .eq("status", 2)
       .eq("feedback_only", false)
       .not("published_at", "is", null)
+      .eq("rating_version", 2)
       .limit(0);
 
     if (reportsError) {
@@ -52,6 +63,7 @@ export async function GET(
         .eq("status", 2)
         .eq("feedback_only", false)
         .not("published_at", "is", null)
+        .eq("rating_version", 2)
         .eq("return_to_teacher", 1)
         .limit(0),
 
@@ -62,6 +74,7 @@ export async function GET(
         .eq("status", 2)
         .eq("feedback_only", false)
         .not("published_at", "is", null)
+        .eq("rating_version", 2)
         .eq("return_to_teacher", 2)
         .limit(0),
 
@@ -72,48 +85,56 @@ export async function GET(
         .eq("status", 2)
         .eq("feedback_only", false)
         .not("published_at", "is", null)
+        .eq("rating_version", 2)
         .eq("return_to_teacher", 3)
         .limit(0),
     ]);
 
 
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    const { teacher_yes, teacher_no, teacher_maybe, ...publicTeacher } = teacher;
+
     return NextResponse.json({
       success: true,
       teacher: {
-        ...teacher,
+        ...publicTeacher,
+        // "Total Reports" counts published version-2 reports only; version-1
+        // (legacy) reports are shown on the admin Reports listing page alone.
+        // Live count, not the stored teachers.total_reports (which includes V1).
+        total_reports: totalReports || 0,
         total_reviews: totalReports || 0,
         return_to_teacher_yes_percentage:
-          teacher.teacher_yes + teacher.teacher_no + teacher.teacher_maybe > 0
+          teacher_yes + teacher_no + teacher_maybe > 0
             ? Number(
               (
-                (teacher.teacher_yes * 100) /
-                (teacher.teacher_yes +
-                  teacher.teacher_no +
-                  teacher.teacher_maybe)
+                (teacher_yes * 100) /
+                (teacher_yes +
+                  teacher_no +
+                  teacher_maybe)
               ).toFixed(1)
             )
             : 0,
 
         return_to_teacher_no_percentage:
-          teacher.teacher_yes + teacher.teacher_no + teacher.teacher_maybe > 0
+          teacher_yes + teacher_no + teacher_maybe > 0
             ? Number(
               (
-                (teacher.teacher_no * 100) /
-                (teacher.teacher_yes +
-                  teacher.teacher_no +
-                  teacher.teacher_maybe)
+                (teacher_no * 100) /
+                (teacher_yes +
+                  teacher_no +
+                  teacher_maybe)
               ).toFixed(1)
             )
             : 0,
 
         return_to_teacher_maybe_percentage:
-          teacher.teacher_yes + teacher.teacher_no + teacher.teacher_maybe > 0
+          teacher_yes + teacher_no + teacher_maybe > 0
             ? Number(
               (
-                (teacher.teacher_maybe * 100) /
-                (teacher.teacher_yes +
-                  teacher.teacher_no +
-                  teacher.teacher_maybe)
+                (teacher_maybe * 100) /
+                (teacher_yes +
+                  teacher_no +
+                  teacher_maybe)
               ).toFixed(1)
             )
             : 0,

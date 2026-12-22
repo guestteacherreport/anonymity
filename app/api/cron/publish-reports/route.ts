@@ -1,11 +1,32 @@
 import { NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
 import { publishReport } from "@/lib/publishReport";
-import { recordAggregationFailure, repairUnaggregatedReports } from "@/lib/ratedReportAggregation";
+import {
+    recordAggregationFailure,
+    repairUnaggregatedReports,
+    scheduleSummariesBatch,
+    type AggregateResult,
+    type ReportRef,
+} from "@/lib/ratedReportAggregation";
 
 export const dynamic = "force-dynamic";
 
+// Vercel function limit (300s matches the project's other long routes and is
+// within the Pro plan limit). Publishing and counting finish first; the AI
+// summaries of everything counted in this run then run after the response (see
+// scheduleSummariesBatch) inside the same limit.
+export const maxDuration = 300;
+
 export async function GET(request: Request) {
+    // Reports counted during this run (published here or repaired). Their AI
+    // summaries are NOT run inline: they are scheduled once, in the finally
+    // below, after every publish / aggregation / repair step is finished, so
+    // OpenAI latency can never delay or interrupt publishing and counting.
+    const countedThisRun: { report: ReportRef; result: AggregateResult }[] = [];
+    const onApplied = (report: ReportRef, result: AggregateResult) => {
+        countedThisRun.push({ report, result });
+    };
+
     try {
         // --------------------------------------------------
         // Protect cron endpoint
@@ -69,7 +90,7 @@ export async function GET(request: Request) {
         if (!reports || reports.length === 0) {
             // Nothing new to publish, but published reports whose aggregation
             // failed earlier are still retried.
-            const repair = await repairUnaggregatedReports();
+            const repair = await repairUnaggregatedReports({ onApplied });
 
             return NextResponse.json({
                 success: true,
@@ -133,7 +154,7 @@ export async function GET(request: Request) {
                 // ----------------------------------------------
 
                 try {
-                    await publishReport({ ...report, published_at: publishedAt }, month);
+                    await publishReport({ ...report, published_at: publishedAt }, month, { onApplied });
                 } catch (aggregationError) {
                     failedCount++;
                     console.error(
@@ -157,7 +178,7 @@ export async function GET(request: Request) {
         // Repair published reports whose aggregation failed earlier
         // (bounded, fair, capped - see lib/ratedReportAggregation.ts)
         // --------------------------------------------------
-        const repair = await repairUnaggregatedReports();
+        const repair = await repairUnaggregatedReports({ onApplied });
 
         // --------------------------------------------------
         // Response
@@ -184,5 +205,11 @@ export async function GET(request: Request) {
             },
             { status: 500 }
         );
+    } finally {
+        // Runs on every exit (including an unexpected error after some reports
+        // were already counted). Never throws; if the after-response task can't
+        // be scheduled, the due summaries are recorded as failures so the admin
+        // sees the AI Summary Error button.
+        await scheduleSummariesBatch(countedThisRun);
     }
 }

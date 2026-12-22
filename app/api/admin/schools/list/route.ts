@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { authOptions } from "@/lib/auth";
 
 import { supabase } from "@/lib/supabase";
+import { parseLimitParam } from "@/lib/pagination";
 
 export async function GET(req: Request) {
   try {
@@ -14,12 +15,13 @@ export async function GET(req: Request) {
 
     const { searchParams } = new URL(req.url);
     const search = searchParams.get("search") || "";
-    const limit = parseInt(searchParams.get("limit") || "100");
+    const limit = parseLimitParam(searchParams.get("limit"), 100);
 
     let query = supabase
       .from("schools")
       .select("id, school_name, city, state, zipcode, street_address, created_at, imported_at, import_batch_id")
       .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
       .limit(limit);
 
     if (search) {

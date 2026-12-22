@@ -2,7 +2,7 @@
 
 import dynamic from "next/dynamic";
 import ViewReport from "@/app/components/ViewReport";
-import { ratingUpdateState } from "@/lib/reviewQuestions";
+import { alertRatingReviewsText, alertTeacherRatingText, ratingUpdateState } from "@/lib/reviewQuestions";
 import { colors, formatDate, getSentiment, getTeacherColor } from "@/lib/function";
 import { RatingBar, ScoreCircle, StarRating } from "@/lib/icons";
 import { DashboardStats, ObjectType, Report } from "@/lib/types";
@@ -343,11 +343,11 @@ export default function DashboardPage() {
       {/* Stats cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6 mb-6">
 
-        {/* Total Reports All Time */}
+        {/* Published Reports, all time (status 2, published_at set, not feedback-only) */}
         <div className="bg-white rounded-lg p-4 sm:p-5 flex flex-col gap-[10px] h-full justify-between">
           <div className="flex items-start justify-between flex-row sm:items-start gap-3 sm:gap-0">
             <div className="flex flex-col gap-2">
-              <span className="font-inter font-medium text-xs sm:text-sm text-[#434654] uppercase">Total Reports</span>
+              <span className="font-inter font-medium text-xs sm:text-sm text-[#434654] uppercase">Published Reports</span>
               <span className="font-outfit font-bold text-2xl sm:text-3xl text-[#191C1D]">{loading ? '-' : stats.totalReports}</span>
             </div>
             <div className="w-11 h-11 rounded-md bg-[#DDEBFF] flex items-center justify-center flex-shrink-0">
@@ -513,9 +513,9 @@ export default function DashboardPage() {
                           <div className="flex items-center gap-1">
                             <Link href={`/admin/schools/${teacher.school_id}`} className="font-inter text-sm text-[#0171f9]">{teacher.school_name}</Link>
                             <span className="font-inter text-sm text-[#6B727F]">•</span>
-                            <span className="font-inter text-sm text-[#353941] ">Total {teacher.total_reports} {teacher.total_reports === 1 ? 'report' : 'reports'}</span>
+                            <span className="font-inter font-medium text-sm text-[#ec4143]">Teacher Rating: {alertTeacherRatingText(teacher)}</span>
                             <span className="font-inter text-sm text-[#6B727F]">•</span>
-                            <span className="font-inter font-medium text-sm text-[#ec4143]">{(teacher.highRiskPercentage).toFixed(2)}% High Risk</span>
+                            <span className="font-inter text-sm text-[#353941]">Rating Reviews: {alertRatingReviewsText(teacher)}</span>
                           </div>
                         </div>
                         <p className="font-inter font-normal text-[13px] text-[#353941] leading-4">{teacher.ai_summary}</p>

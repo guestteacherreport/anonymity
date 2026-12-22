@@ -7,7 +7,7 @@ import { DeleteWarningIcon } from "@/lib/icons";
 import Pagination, { PaginationControls } from "@/app/components/Pagination";
 import { clampPage } from "@/lib/pagination";
 import { BULK_TEACHER_LIMIT, parseTeacherNames, teacherNameKey } from "@/lib/teacherBulk";
-import { aggregateRatingValue, earlierReviewsText, formatAggregateRating, hasNewRatings } from "@/lib/reviewQuestions";
+import { aggregateRatingValue, formatAggregateRating, hasNewRatings } from "@/lib/reviewQuestions";
 import { type TeacherListState, type TeacherRisk } from "./teacherList";
 
 // The Teachers tab of School Details: the teacher list plus its Add / Edit
@@ -64,7 +64,6 @@ interface Teacher {
   id: number;
   name: string;
   total_reports: number;
-  avg_rating: number;
   rating_review_count?: number | null;
   rating_avg?: number | string | null;
   risk: TeacherRisk;
@@ -778,7 +777,6 @@ function TeachersTab({
           setRefreshing(true);
         }
         const params = new URLSearchParams({
-          school_id: schoolId,
           page: currentPage.toString(),
           limit: teachersPerPage.toString(),
           search: appliedSearch,
@@ -786,7 +784,7 @@ function TeachersTab({
           status: statusFilter === "All" ? "" : statusFilter,
         });
 
-        const response = await fetch(`/api/teachers?${params}`, { signal: controller.signal });
+        const response = await fetch(`/api/admin/schools/${schoolId}/teachers?${params}`, { signal: controller.signal });
 
         if (!response.ok) {
           throw new Error("Failed to fetch teachers");
@@ -1077,7 +1075,7 @@ function TeachersTab({
               <thead>
                 <tr className="border-y border-[#E5E7EB] bg-white">
                   <th className="text-left px-2 sm:px-3 py-2.5 sm:py-3.5 font-inter font-medium text-[12px] sm:text-sm text-[#6F6C70] uppercase tracking-wide">Teacher</th>
-                  <th className="text-left px-2 sm:px-5 py-2.5 sm:py-3.5 font-inter font-medium text-[12px] sm:text-sm text-[#6F6C70] uppercase tracking-wide">Reports</th>
+                  <th className="text-left px-2 sm:px-5 py-2.5 sm:py-3.5 font-inter font-medium text-[12px] sm:text-sm text-[#6F6C70] uppercase tracking-wide">Rating Reviews</th>
                   <th className="text-left px-2 sm:px-5 py-2.5 sm:py-3.5 font-inter font-medium text-[12px] sm:text-sm text-[#6F6C70] uppercase tracking-wide">Avg Rating</th>
                   <th className="text-left px-2 sm:px-5 py-2.5 sm:py-3.5 font-inter font-medium text-[12px] sm:text-sm text-[#6F6C70] uppercase tracking-wide">Risk</th>
                   <th className="text-left px-2 sm:px-5 py-2.5 sm:py-3.5 font-inter font-medium text-[12px] sm:text-sm text-[#6F6C70] uppercase tracking-wide">Status</th>
@@ -1113,16 +1111,11 @@ function TeachersTab({
                         {/* Avg Rating */}
                         <td className="px-2 sm:px-5 py-3 sm:py-[17.5px] whitespace-nowrap">
                           <span className="font-inter font-normal text-[12px] sm:text-[13px] text-[#030711]">
-                            {teacher.total_reports > 0 ? <>{hasNewRatings(teacher) ? formatAggregateRating(aggregateRatingValue(teacher)) : (Number(teacher.avg_rating) ? formatAggregateRating(teacher.avg_rating) : Number(teacher.avg_rating))}<span className="text-[#9CA3AF]">/5</span></> : "N/A"}
+                            {hasNewRatings(teacher) ? <>{formatAggregateRating(aggregateRatingValue(teacher))}<span className="text-[#9CA3AF]">/5</span></> : "N/A"}
                           </span>
-                          {earlierReviewsText(teacher, "teacher") && (
-                            <span className="block font-inter font-normal text-[10px] sm:text-[11px] text-[#6F6C70] whitespace-normal max-w-[220px]">
-                              {earlierReviewsText(teacher, "teacher")}
-                            </span>
-                          )}
                         </td>
                         {/* Risk badge */}
-                        {teacher.total_reports > 0 ? <td className="px-2 sm:px-5 py-3 sm:py-[17.5px] whitespace-nowrap">
+                        {hasNewRatings(teacher) ? <td className="px-2 sm:px-5 py-3 sm:py-[17.5px] whitespace-nowrap">
                           <span className={`inline-flex items-center justify-center px-2 sm:px-2.5 py-1 rounded-md font-inter font-medium text-[10px] sm:text-xs ${risk?.bg} ${risk?.text}`}>
                             {teacher.risk}
                           </span>

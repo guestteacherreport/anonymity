@@ -155,34 +155,50 @@ test("truncatedAverage truncates sum / count to two decimals and never rounds up
   }
 });
 
-test("aggregate display truncates to one decimal, never rounds", () => {
-  // The examples from the requirement.
-  assert.equal(formatAggregateRating(3.6), "3.6");
+test("aggregate display: one decimal by TRUNCATION, never rounding", () => {
+  const cases = [
+    // the agreed examples
+    [3.96, "3.9"], [3.99, "3.9"], [4.0, "4.0"], [4, "4.0"],
+    // the second digit never rounds the first decimal up
+    [3.84, "3.8"], [3.85, "3.8"], [3.86, "3.8"], [3.89, "3.8"], [3.866, "3.8"], [4.05, "4.0"], [4.06, "4.0"], [4.96, "4.9"],
+    [3.6, "3.6"], [3.2, "3.2"], [0, "0.0"], [5, "5.0"], [3.8, "3.8"], [3.81, "3.8"],
+    // more than two decimals: everything after the first decimal is dropped
+    [3.9999, "3.9"], [3.999, "3.9"], [4.0001, "4.0"], [4.001, "4.0"], [4.0599, "4.0"],
+    // below 3 is truncated too (the High-Risk card needs no special case)
+    [2.96, "2.9"], [2.99, "2.9"], [2.95, "2.9"], [3, "3.0"],
+    // exact two-decimal values the database stores (truncated 2dp)
+    [3.86, "3.8"], [3.93, "3.9"], [4.06, "4.0"], [2.93, "2.9"], [3.06, "3.0"],
+  ];
+  for (const [v, t] of cases) {
+    assert.equal(formatAggregateRating(v), t, String(v));
+    assert.equal(formatAggregateRating(String(v)), t, `"${v}"`);
+  }
   assert.equal(formatAggregateRating("3.60"), "3.6");
-  assert.equal(formatAggregateRating(3.2), "3.2");
-  assert.equal(formatAggregateRating("3.20"), "3.2");
-  assert.equal(formatAggregateRating(4), "4.0");
   assert.equal(formatAggregateRating("4.00"), "4.0");
-  assert.equal(formatAggregateRating(3.89), "3.8");
-  assert.equal(formatAggregateRating(3.99), "3.9");
-  assert.equal(formatAggregateRating(4.56), "4.5");
-  // Truncation, never rounding up: 3.95 and 2.99 stay below the next tenth.
-  assert.equal(formatAggregateRating(3.95), "3.9");
-  assert.equal(formatAggregateRating(2.99), "2.9");
-  assert.equal(formatAggregateRating(3.999), "3.9");
-  assert.equal(formatAggregateRating("3.999"), "3.9");
-  assert.equal(formatAggregateRating(4.001), "4.0");
+  // A value below 4 is never shown as 4.0, and 4.0 appears only from exactly 4.00.
+  for (let h = 300; h < 400; h++) assert.notEqual(formatAggregateRating(h / 100), "4.0", String(h / 100));
+  assert.equal(formatAggregateRating(4), "4.0");
   // Floating point noise must not push a clean value down a tenth.
-  for (const [v, t] of [[2.9, "2.9"], [1.1, "1.1"], [0.7, "0.7"], [4.1, "4.1"], [3.3, "3.3"], [2.3, "2.3"]]) {
+  for (const [v, t] of [[2.9, "2.9"], [1.1, "1.1"], [0.7, "0.7"], [4.1, "4.1"], [3.3, "3.3"], [2.3, "2.3"], [3.85, "3.8"], [1.15, "1.1"], [0.35, "0.3"]]) {
     assert.equal(formatAggregateRating(v), t, String(v));
   }
-  assert.equal(formatAggregateRating(0), "0.0");
-  assert.equal(formatAggregateRating(5), "5.0");
   // Missing values keep their existing (empty) result.
   assert.equal(formatAggregateRating(null), "");
   assert.equal(formatAggregateRating(undefined), "");
-  assert.equal(formatAggregateRating(""), "");
-  assert.equal(formatAggregateRating("abc"), "");
+});
+
+test("the formatter truncates: no rounding step and no cap in its source", () => {
+  const src = read("lib/reviewQuestions.ts");
+  const fn = src.slice(src.indexOf("export function formatAggregateRating("), src.indexOf("export function formatAggregateRatingForPrompt"));
+  const code = fn.replace(/\/\/.*$/gm, "");
+  assert.ok(!/Math\.round|Math\.ceil|% 10|tenths \+= 1|= 39/.test(code), "no rounding up and no cap");
+  assert.ok(code.includes("Math.floor(hundredths / 10)"));
+});
+
+test("aggregateRatingText and earlierReviewsText use the same display rule", () => {
+  assert.equal(aggregateRatingText({ rating_review_count: 3, rating_avg: 3.86, total_reports: 3 }), "3.8");
+  assert.equal(aggregateRatingText({ rating_review_count: 2, rating_avg: 3.99, total_reports: 2 }), "3.9");
+  assert.ok(earlierReviewsText({ rating_review_count: 1, rating_avg: 4, total_reports: 3, avg_rating: 3.86 }).includes("3.8"));
 });
 
 test("the AI prompt keeps its own two-decimal truncation, separate from the display", () => {
@@ -219,9 +235,9 @@ test("every aggregate rating display goes through the shared one-decimal formatt
   const admin = read("app/(protected)/admin/(other pages)/schools/[id]/page.tsx");
   const tab = read("app/(protected)/admin/(other pages)/schools/[id]/TeachersTab.tsx");
   assert.ok(admin.includes("formatAggregateRating(aggregateRatingValue(schoolData))"));
-  assert.ok(admin.includes("formatAggregateRating(schoolData.avg_rating)"));
+  assert.ok(!admin.includes("schoolData.avg_rating"), "the legacy avg_rating is never displayed");
   assert.ok(tab.includes("formatAggregateRating(aggregateRatingValue(teacher))"));
-  assert.ok(tab.includes("formatAggregateRating(teacher.avg_rating)"));
+  assert.ok(!tab.includes("teacher.avg_rating"), "the legacy avg_rating is never displayed");
   for (const f of ["app/browse-school/page.tsx", "app/browse-teacher/page.tsx", "app/school/[id]/page.tsx", "app/teacher/[id]/page.tsx"]) {
     assert.ok(read(f).includes("aggregateRatingText("), f);
   }
@@ -266,13 +282,20 @@ test("legacy rows keep their original five-question details; v2 rows show both g
   assert.equal(items[0].label, "Teacher Rating: 4.0");
 });
 
-test("aggregate display: legacy unchanged until the first new-format review is counted", () => {
+test("aggregate display: a legacy-only teacher / school has NO rating until its first version-2 review", () => {
   const legacy = { avg_rating: 4, total_reports: 12, rating_review_count: 0, rating_avg: null };
   assert.equal(hasNewRatings(legacy), false);
-  assert.equal(aggregateRatingText(legacy), "4.0");
-  assert.equal(aggregateReviewCount(legacy), 12);
-  assert.equal(aggregateReviewCountText(legacy), "12 reviews");
+  assert.equal(aggregateRatingValue(legacy), null);
+  assert.equal(aggregateRatingText(legacy), "");
+  assert.equal(aggregateRatingText(legacy, "N/A"), "N/A");
+  // The 12 legacy reports are Total Reports only; they are not Rating Reviews.
+  assert.equal(aggregateReviewCount(legacy), 0);
+  assert.equal(aggregateReviewCountText(legacy), "0 rating reviews");
   assert.equal(earlierReviewsText(legacy), null);
+  // Even a stray stored rating_avg cannot make a rating without a counted review.
+  assert.equal(aggregateRatingValue({ ...legacy, rating_avg: 4.5 }), null);
+  // And a legacy avg_rating never becomes the headline when version-2 reviews exist.
+  assert.equal(aggregateRatingValue({ avg_rating: 4.9, total_reports: 5, rating_review_count: 1, rating_avg: 3.1 }), 3.1);
 });
 
 test("aggregate display: new rating is the headline; legacy shown separately as earlier reviews", () => {
@@ -281,14 +304,14 @@ test("aggregate display: new rating is the headline; legacy shown separately as 
   assert.equal(aggregateRatingText(mixed), "3.9");
   assert.equal(aggregateRatingValue(mixed), 3.96);
   assert.equal(aggregateReviewCount(mixed), 3);
-  assert.equal(aggregateReviewCountText(mixed), "3 reviews");
+  assert.equal(aggregateReviewCountText(mixed), "3 rating reviews");
   assert.equal(legacyReviewCount(mixed), 10);
   assert.equal(legacyRatingValue(mixed), 4.2);
   assert.equal(earlierReviewsText(mixed), "Earlier reviews: 4.2 (10 reviews)");
   // A teacher's legacy figure is return-based, never a star average, and says so.
   assert.equal(earlierReviewsText(mixed, "teacher"),
     'Earlier reviews: 4.2 from "Would you return?" answers, not star ratings (10 reviews)');
-  assert.equal(aggregateReviewCountText({ ...mixed, total_reports: 1, rating_review_count: 1 }), "1 review");
+  assert.equal(aggregateReviewCountText({ ...mixed, total_reports: 1, rating_review_count: 1 }), "1 rating review");
 });
 
 test("aggregate display: new reviews only (nothing earlier) shows no earlier line", () => {
@@ -717,11 +740,11 @@ test("rollback: the lock order matches the migration (teachers, schools, reports
 
 // ── Browse, imports, tsconfig ───────────────────────────────────────────────
 
-test("browse APIs sort and filter on display_avg_rating and order by total_reports", () => {
+test("browse APIs sort and filter on the version-2 rating_avg and order by total_reports", () => {
   for (const f of ["app/api/browse-schools/route.ts", "app/api/browse-teachers/route.ts"]) {
     const src = read(f);
-    assert.ok(src.includes('"display_avg_rating"'), f);
-    assert.ok(src.includes('.order("total_reports"'), f);
+    assert.ok(src.includes('"rating_avg"'), f);
+    assert.ok(src.includes('.order("rating_review_count"'), f); // V2 count (stored total_reports includes legacy reports)
     assert.ok(!/effective_|rating_hist/.test(src), f);
   }
 });
@@ -757,10 +780,13 @@ test("reaggregate route: admin only, eligibility before any write, publication m
   // The summaries run after the response, so a slow or timed-out summary can
   // never make a committed count look like a failed one; failures are only
   // recorded when applyAggregates itself throws.
-  assert.ok(src.includes("after(async () =>") && src.includes("generateRatingSummaries("));
+  // (They are scheduled with scheduleSummaries(), which runs them via after(),
+  // logs the outcome and stores any summary failure for the AI Summary Error button.)
+  assert.ok(src.includes("await scheduleSummaries(report, result)"));
+  assert.ok(!src.includes("generateRatingSummaries(") && !src.includes("after(async"), "no inline summary call: it goes through the recording helper");
   assert.ok(!src.includes("runAggregation"), "summaries must not run inside the aggregation try");
   const failure = src.indexOf("recordAggregationFailure(report.id)");
-  assert.ok(failure > src.indexOf("catch (aggregationError") && failure < src.indexOf("after(async"), "failure recorded only for the aggregation call");
+  assert.ok(failure > src.indexOf("catch (aggregationError") && failure < src.indexOf("scheduleSummaries(report, result)"), "failure recorded only for the aggregation call");
   // applied:false is distinguished: already counted (success) vs no longer eligible (409).
   assert.ok(src.includes("alreadyApplied: true") && src.includes("no longer eligible"));
   assert.ok(!/\.update\(|\.insert\(|\.delete\(|\.upsert\(/.test(src), "the route itself never writes rows");
@@ -862,10 +888,11 @@ test("admin teacher table shows plain report count and rating with no explanator
   assert.ok(!teachersTab.includes("Teacher Rating (new format,"));
   assert.ok(!teachersTab.includes("Return-based score"));
   assert.ok(!teachersTab.includes("new-format"));
-  assert.ok(src.includes('earlierReviewsText(teacher, "teacher")'));
+  // The legacy "Earlier reviews" line is no longer shown anywhere: legacy data is never displayed as a rating.
+  assert.ok(!src.includes("earlierReviewsText"));
   assert.ok(!/(teacher|schoolData) as any/.test(src), "no new `as any` casts for the rating helpers");
-  for (const f of ["app/browse-teacher/page.tsx", "app/teacher/[id]/page.tsx"]) {
-    assert.ok(/earlierReviewsText\(\w+ as any, "teacher"\)/.test(read(f)), f);
+  for (const f of ["app/browse-teacher/page.tsx", "app/teacher/[id]/page.tsx", "app/browse-school/page.tsx", "app/school/[id]/page.tsx"]) {
+    assert.ok(!read(f).includes("earlierReviewsText"), f);
   }
 });
 

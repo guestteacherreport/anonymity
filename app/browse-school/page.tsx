@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { aggregateRatingText, aggregateRatingValue, aggregateReviewCount, earlierReviewsText, hasNewRatings } from "@/lib/reviewQuestions";
+import { aggregateRatingText, aggregateRatingValue, aggregateReviewCount, hasNewRatings } from "@/lib/reviewQuestions";
 import Header from "../components/Header";
 import Footer from "../components/Footer";
 import BrowseListFallback from "../components/BrowseListFallback";
@@ -97,8 +97,6 @@ interface School {
   state: string;
   grade_level: [];
   sentiment: SentimentType;
-  avg_rating: number;
-  display_avg_rating?: number | null;
   rating_avg?: number | null;
   rating_review_count?: number | null;
   return_to_school_percentage: number;
@@ -219,12 +217,12 @@ function SchoolCard({ school, listState, onNavigate }: { school: School; listSta
             <div className="flex flex-col flex-1 p-2 sm:p-2.5 rounded-[8px_8px_0_8px] bg-white">
               <span className="text-[#434654] font-[Inter] text-xs font-normal leading-[13px] sm:leading-[15px] opacity-80">Avg Rating</span>
               <div className="flex justify-left items-center gap-1 mt-1">
-                <span className="font-[Inter] text-base sm:text-lg font-semibold leading-6 sm:leading-7" style={{ color: ratingColor }}>
-                  {aggregateRatingText(school as any, "0")}
+                <span className="font-[Inter] text-base sm:text-lg font-semibold leading-6 sm:leading-7" style={{ color: hasNewRatings(school as any) ? ratingColor : "" }}>
+                  {aggregateRatingText(school as any, "N/A")}
                 </span>
-                <div className="hidden sm:flex">
+                {hasNewRatings(school as any) && <div className="hidden sm:flex">
                   <StarOutlineIcon color={ratingColor} />
-                </div>
+                </div>}
               </div>
             </div>
             <div className="w-px h-[52px] bg-[#DADADA] opacity-40 flex-shrink-0" />
@@ -236,13 +234,10 @@ function SchoolCard({ school, listState, onNavigate }: { school: School; listSta
             </div>
             <div className="w-px h-[52px] bg-[#DADADA] opacity-40 flex-shrink-0" />
             <div className="flex flex-col flex-1 p-2 sm:p-2.5 rounded-lg bg-white">
-              <span className="text-[#434654] font-[Inter] text-xs font-normal leading-[13px] sm:leading-[15px] tracking-[-0.5px] opacity-80">{hasNewRatings(school as any) ? "New reviews" : "Reviews"}</span>
+              <span className="text-[#434654] font-[Inter] text-xs font-normal leading-[13px] sm:leading-[15px] tracking-[-0.5px] opacity-80">Rating Reviews</span>
               <span className="text-[#191C1D] font-[Inter] text-base sm:text-lg font-semibold leading-6 sm:leading-7 mt-1">{aggregateReviewCount(school as any)}</span>
             </div>
           </div>
-          {earlierReviewsText(school as any) && (
-            <p className="text-[#434654] font-[Inter] text-xs font-normal leading-[15px] opacity-80">{earlierReviewsText(school as any)}</p>
-          )}
 
           {/* Divider */}
           <div className="h-px w-full bg-[#DADADA] opacity-40" />
@@ -488,7 +483,6 @@ function BrowseSchoolContent() {
                       { label: "3.0+", icon: <ThreeStars />, value: 3 },
                       { label: "2.0+", icon: <TwoStars />, value: 2 },
                       { label: "1.0+", icon: <OneStar />, value: 1 },
-                      { label: "0.0+", icon: "", value: 0.0 },
                     ].map((item: ObjectType) => (
                       <label
                         key={item.label}

@@ -173,7 +173,7 @@ const PUBLIC_REPORT_QUERIES = [
   ["app/api/view-teacher/[id]/route.ts", 4], // total + yes/no/maybe counts
   ["app/api/view-teacher/[id]/reports/route.ts", 1],
   ["app/api/view-school/[id]/reports/route.ts", 1],
-  ["app/api/schools/[id]/route.ts", 1],
+  ["app/api/schools/[id]/route.ts", 2],
   ["app/page.tsx", 2], // home page recent reports + total count
   ["lib/updateTeacherAnalytics.ts", 1], // teacher AI summary input
   ["lib/incrementSchoolAnalytics.ts", 1], // school AI summary input
