@@ -279,7 +279,8 @@ test("legacy rows keep their original five-question details; v2 rows show both g
   const items = reviewDetailItems(row);
   assert.equal(items.length, 12);
   assert.equal(items[0].heading, true);
-  assert.equal(items[0].label, "Teacher Rating: 4.0");
+  assert.equal(items[0].label, "Teacher Rating");
+  assert.equal(items[6].label, "School Rating");
 });
 
 test("aggregate display: a legacy-only teacher / school has NO rating until its first version-2 review", () => {

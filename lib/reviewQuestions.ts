@@ -257,15 +257,15 @@ export function reviewDetailItems(row: Record<string, unknown>): DetailItem[] {
       { label: "Support Level", score: Number(row.support_level) },
     ];
   }
-  const heading = (title: string, avg: number | null): DetailItem => ({
-    label: avg === null ? title : `${title}: ${formatReviewRating(avg)}`,
+  const heading = (title: string): DetailItem => ({
+    label: title,
     score: 0,
     heading: true,
   });
   return [
-    heading(SECTION_TITLES.teacher, groups.teacherAverage),
+    heading(SECTION_TITLES.teacher),
     ...groups.teacher.map((g) => ({ label: g.label, score: g.value })),
-    heading(SECTION_TITLES.school, groups.schoolAverage),
+    heading(SECTION_TITLES.school),
     ...groups.school.map((g) => ({ label: g.label, score: g.value })),
   ];
 }
