@@ -157,8 +157,7 @@ test("publishReport refuses feedback only before touching any stats", () => {
   const lib = read("lib/publishReport.ts");
   const guard = lib.indexOf("if (isFeedbackOnly(report))");
   assert.ok(guard > 0);
-  assert.ok(guard < lib.indexOf("school_monthly_stats"));
-  assert.ok(guard < lib.indexOf("incrementSchoolAnalytics(report)"));
+  assert.ok(guard < lib.indexOf("runAggregation(report"));
 });
 
 test("cron publisher never selects or marks feedback only", () => {
@@ -175,8 +174,6 @@ const PUBLIC_REPORT_QUERIES = [
   ["app/api/view-school/[id]/reports/route.ts", 1],
   ["app/api/schools/[id]/route.ts", 2],
   ["app/page.tsx", 2], // home page recent reports + total count
-  ["lib/updateTeacherAnalytics.ts", 1], // teacher AI summary input
-  ["lib/incrementSchoolAnalytics.ts", 1], // school AI summary input
   ["app/api/admin/dashboard-stats/route.ts", 9],
 ];
 
@@ -288,9 +285,9 @@ test("CSV for normal reports keeps its existing columns in order", () => {
   const csv = buildReportsCsv([{ ...baseRow, job_id: "JOB-1", feedback_only: false }], "UTC");
   const header = csv.replace(/^﻿/, "").split("\r\n")[0].split(",");
   assert.deepEqual(header.slice(0, 7), ["Report ID", "Submitted On", "Status", "Report Type", "Posted As", "Reporter Name", "Job ID"]);
-  // Feature 2.3 appends the ten new answers and both ratings after the
-  // existing columns, so "User ID" is no longer last but still ends the old set.
-  assert.deepEqual(header.slice(header.indexOf("User ID") + 1), [
+  // The ten answers and both ratings sit between the assignment and the feedback.
+  assert.equal(header.at(-1), "User ID");
+  assert.deepEqual(header.slice(header.indexOf("Grade Level") + 1, header.indexOf("Tags")), [
     "Classroom Behavior - Teacher (1-5)",
     "Lesson Preparedness - Teacher (1-5)",
     "Classroom Management - Teacher (1-5)",

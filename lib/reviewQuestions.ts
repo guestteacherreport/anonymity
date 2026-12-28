@@ -7,7 +7,6 @@
 // School Rating  = mean of the five School questions.
 // The two are never combined.
 
-export const RATING_VERSION_LEGACY = 1;
 export const RATING_VERSION_CURRENT = 2;
 
 export type RatingSection = "teacher" | "school";
@@ -243,20 +242,11 @@ export function ratingsToColumns(ratings: Record<RatingKey, number>): Record<str
 
 export type DetailItem = { label: string; score: number; heading?: boolean };
 
-// Rows for a review's "rating details" panel. New-format reports show the two
-// sections (each headed with its own average) and all ten answers; legacy
-// reports show their original five answers exactly as before.
+// Rows for a review's "rating details" panel: the two sections and all ten
+// answers. Empty for a report without them.
 export function reviewDetailItems(row: Record<string, unknown>): DetailItem[] {
   const groups = getRatingGroups(row);
-  if (!groups) {
-    return [
-      { label: "Classroom Behavior", score: Number(row.classroom_behavior) },
-      { label: "Lesson Preparedness", score: Number(row.lesson_preparedness) },
-      { label: "Staff Friendliness", score: Number(row.staff_friendliness) },
-      { label: "School Cleanliness", score: Number(row.school_cleanliness) },
-      { label: "Support Level", score: Number(row.support_level) },
-    ];
-  }
+  if (!groups) return [];
   const heading = (title: string): DetailItem => ({
     label: title,
     score: 0,
@@ -282,19 +272,13 @@ export function reviewHeadlineAverage(
 }
 
 // ── Aggregate (teacher / school) display ────────────────────────────────────
-// New-format ("version 2") reviews and legacy reviews are kept apart:
-//  - rating_avg / rating_review_count  the new Teacher / School Rating and the
-//    number of new-format reviews behind it (null / 0 until the first one);
-//  - avg_rating / (total_reports - rating_review_count)  the legacy rating and
-//    the number of legacy reviews. The legacy publishers never mix the two.
-// The headline is the new rating once one new-format review is counted; until
-// then there is no rating (N/A). The legacy rating is never shown as one.
+//  - rating_avg / rating_review_count  the Teacher / School Rating and the number
+//    of reviews behind it (null / 0 until the first one).
 
 // Any row (or interface) that carries some of these columns; no index signature
 // is required, so typed teacher / school objects can be passed without a cast.
 type AggregateRow =
   | {
-      avg_rating?: unknown;
       total_reports?: unknown;
       rating_review_count?: unknown;
       rating_avg?: unknown;
@@ -312,17 +296,6 @@ export function newReviewCount(row: AggregateRow): number {
 
 export function hasNewRatings(row: AggregateRow): boolean {
   return newReviewCount(row) > 0;
-}
-
-// Number of legacy (version 1) reviews counted for this teacher / school.
-export function legacyReviewCount(row: AggregateRow): number {
-  if (!row) return 0;
-  return Math.max(0, (num(row.total_reports) ?? 0) - newReviewCount(row));
-}
-
-export function legacyRatingValue(row: AggregateRow): number | null {
-  if (!row || legacyReviewCount(row) <= 0) return null;
-  return num(row.avg_rating);
 }
 
 // The headline number: the version-2 rating, or null when the teacher / school
@@ -361,22 +334,6 @@ export function aggregateRatingText(row: AggregateRow, fallback = ""): string {
   const v = aggregateRatingValue(row);
   if (v === null) return fallback;
   return formatAggregateRating(v);
-}
-
-// "Earlier reviews" line shown beside a new-format headline, or null when there
-// is nothing legacy to show (or no new headline for it to sit beside).
-// A school's legacy rating is a star-rating average. A TEACHER's legacy figure
-// is NOT: it was built from the "Would you return?" answers (Yes = 5,
-// Maybe = 3, No = 0), so it is labelled as such and never as a star rating.
-export function earlierReviewsText(row: AggregateRow, kind: "school" | "teacher" = "school"): string | null {
-  if (!hasNewRatings(row)) return null;
-  const value = legacyRatingValue(row);
-  if (value === null) return null;
-  const count = legacyReviewCount(row);
-  const reviews = `${count} ${count === 1 ? "review" : "reviews"}`;
-  return kind === "teacher"
-    ? `Earlier reviews: ${formatAggregateRating(value)} from "Would you return?" answers, not star ratings (${reviews})`
-    : `Earlier reviews: ${formatAggregateRating(value)} (${reviews})`;
 }
 
 // "3 rating reviews": the count of version-2 rating reviews behind the rating.

@@ -61,7 +61,7 @@ const LIST = { page: 1, pageSize: 10, q: "", state: "All", status: "All", risk: 
 
 // Fake client for the teacher LIST: the search itself is one rpc() call. The ONLY
 // table read allowed is the follow-up rating_review_count lookup that blanks the
-// legacy (version 1) risk (select("id, rating_review_count").in("id", ids)); any
+// legacy (version 1) risk (select("id, rating_review_count, rating_avg").in("id", ids)); any
 // other table query throws. `counts` maps teacher id -> rating_review_count
 // (missing = 0); `lookup` can override the whole answer (e.g. to fail).
 function fakeRpcDb(answer, { counts = {}, lookup } = {}) {
@@ -74,12 +74,12 @@ function fakeRpcDb(answer, { counts = {}, lookup } = {}) {
       if (table !== "teachers") throw new Error("listTeachers must not query " + table);
       return {
         select(cols) {
-          if (cols !== "id, rating_review_count") throw new Error("unexpected select " + cols);
+          if (cols !== "id, rating_review_count, rating_avg") throw new Error("unexpected select " + cols);
           return {
             in(col, ids) {
               lookups.push({ col, ids });
               if (lookup) return Promise.resolve(lookup(ids));
-              return Promise.resolve({ data: ids.map((id) => ({ id, rating_review_count: counts[id] ?? 0 })), error: null });
+              return Promise.resolve({ data: ids.map((id) => ({ id, rating_review_count: counts[id] ?? 0, rating_avg: counts[id] ? 3.26 : null })), error: null });
             },
           };
         },
@@ -297,7 +297,12 @@ test("list: the response is passed through, including teachers without a school,
   const res = await listTeachers(db, LIST);
   assert.equal(res.status, 200);
   assert.equal(res.body.success, true);
-  assert.deepEqual(res.body.teachers, teachers);
+  // Each row gains the version-2 rating fields; nothing else changes.
+  assert.deepEqual(res.body.teachers, [
+    { ...teachers[0], rating_avg: 3.26, rating_review_count: 2 },
+    { ...teachers[1], rating_avg: null, rating_review_count: 0 },
+    { ...teachers[2], rating_avg: null, rating_review_count: 0 },
+  ]);
   assert.deepEqual(res.body.pagination, { page: 1, pageSize: 10, total: 3, totalPages: 1, requestedPage: 1 });
   assert.ok(!("schoolMatchesTruncated" in res.body));
   assert.deepEqual(Object.keys(res.body).sort(), ["pagination", "success", "teachers"]);
@@ -715,6 +720,10 @@ test("list risk: a legacy-only teacher's stored risk is blanked; a teacher with 
   assert.equal(byId[2].risk, "High", "version-2 High stays");
   assert.equal(byId[3].risk, "Low");
   assert.equal(byId[4].risk, null);
+  // The Avg Rating column is filled only for version-2 rated teachers.
+  assert.equal(byId[2].rating_avg, 3.26);
+  assert.equal(byId[2].rating_review_count, 3);
+  assert.equal(byId[1].rating_avg, null);
   // Nothing else about the row changes (total_reports stays the stored V1+V2 count).
   assert.equal(byId[1].total_reports, 6);
   assert.deepEqual(Object.keys(res.body).sort(), ["pagination", "success", "teachers"]);
@@ -750,7 +759,7 @@ test("admin Teachers page shows N/A when the returned risk is null, and the rati
   assert.ok(page.includes('riskStyles[t.risk || ""]'));
   assert.ok(/\) : \(\s*<span className="text-\[#6F6C70\]">N\/A<\/span>/.test(page));
   const lib = readFileSync(new URL("../lib/adminTeachers.ts", import.meta.url), "utf8");
-  assert.ok(lib.includes('.select("id, rating_review_count")'));
+  assert.ok(lib.includes('.select("id, rating_review_count, rating_avg")'));
 });
 
 test("admin school page: the risk badge is gated by version-2 rating availability, not by the report count", async () => {

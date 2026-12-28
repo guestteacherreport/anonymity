@@ -77,18 +77,9 @@ test("every OpenAI create() call takes its model from getOpenAIModel()", () => {
       callSites.push({ file: rel(f), model: /model:\s*getOpenAIModel\(\)/.test(m[1]) });
     }
   }
-  // analyze-report (1 shared askJson), ratingSummaries (2), the two legacy
-  // publishers (2) and the admin test route (1).
-  assert.equal(callSites.length, 6, JSON.stringify(callSites));
+  // analyze-report (1 shared askJson), ratingSummaries (2) and the admin test route (1).
+  assert.equal(callSites.length, 4, JSON.stringify(callSites));
   assert.deepEqual(callSites.filter((c) => !c.model), []);
-});
-
-test("legacy publishers only changed their model line (still paused, same behaviour)", () => {
-  for (const f of ["lib/incrementSchoolAnalytics.ts", "lib/updateTeacherAnalytics.ts"]) {
-    const src = readFileSync(join(root, f), "utf8");
-    assert.match(src, /model:\s*getOpenAIModel\(\)/);
-    assert.doesNotMatch(src, /gpt-/);
-  }
 });
 
 // ── JSON reading ────────────────────────────────────────────────────────────

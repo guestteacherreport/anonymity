@@ -4,7 +4,7 @@ import { useState, useEffect } from "react";
 import { useParams } from "next/navigation";
 import Header from "../../components/Header";
 import Footer from "../../components/Footer";
-import { AvgRatings, formatDate } from "@/lib/function";
+import { formatDate } from "@/lib/function";
 import { aggregateRatingText, aggregateRatingValue, aggregateReviewCountText, reviewDetailItems, reviewHeadlineAverage } from "@/lib/reviewQuestions";
 import { useId } from "react";
 import { ChatIcon, ChevronLeftIcon, ChevronRightIcon, LocationIcon, SchoolIcon } from "@/lib/icons";
@@ -214,11 +214,6 @@ interface Review {
   AI_sentiment: SentimentType;
   feedback: string;
   tags: string[];
-  classroom_behavior: number,
-  lesson_preparedness: number,
-  staff_friendliness: number,
-  school_cleanliness: number,
-  support_level: number,
   rating_version?: number,
   rating_teacher_average?: number | string | null,
   rating_school_average?: number | string | null,
@@ -292,12 +287,7 @@ function ReviewCard({ review }: { review: Review }) {
       {/* Top row: stars, reviewer, teacher, date, sentiment */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-3 lg:gap-4 flex-wrap">
         <div className="flex items-center gap-2 sm:gap-3 lg:gap-4 flex-wrap">
-          <ReviewStars count={reviewHeadlineAverage(review as any, "school") ?? Number(AvgRatings({
-            classroom_behavior: review.classroom_behavior,
-            lesson_preparedness: review.lesson_preparedness, school_cleanliness: review.school_cleanliness,
-            staff_friendliness: review.staff_friendliness,
-            support_level: review.support_level,
-          }))} />
+          <ReviewStars count={reviewHeadlineAverage(review as any, "school") ?? 0} />
 
           <span className="text-[#121212] font-inter text-base sm:text-lg font-bold leading-5 capitalize">{review.your_name}</span>
           <span className="w-[3px] h-[3px] rounded-full bg-[#676767]" />

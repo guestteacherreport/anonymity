@@ -428,7 +428,7 @@ const [currentPage, setCurrentPage] = useState(1);
 
           {/* Table */}
           <div className="overflow-x-auto">
-            <table className="w-full min-w-max">
+            <table className="w-full min-w-[860px] table-fixed">
               <thead>
                 <tr className="border-y border-[#E5E7EB] bg-white">
                   <th className="text-left px-2 sm:px-5 py-2.5 sm:py-[14px] font-inter font-medium text-[12px] sm:text-sm text-[#6F6C70] uppercase whitespace-nowrap">
@@ -442,7 +442,7 @@ const [currentPage, setCurrentPage] = useState(1);
                     Role
                   </th>
 
-                  <th className="text-left px-2 sm:px-3 py-2.5 sm:py-[14px] font-inter font-medium text-[12px] sm:text-sm text-[#6F6C70] uppercase whitespace-nowrap">
+                  <th className="w-[380px] text-left px-2 sm:px-3 py-2.5 sm:py-[14px] font-inter font-medium text-[12px] sm:text-sm text-[#6F6C70] uppercase whitespace-nowrap">
                     Actions
                   </th>
                 </tr>
@@ -467,12 +467,12 @@ const [currentPage, setCurrentPage] = useState(1);
 
                 {!isLoading && !error && filtered.map((user) => (
                   <tr key={user.id} className="border-b border-[#F2F4F7] hover:bg-[#FAFAFA] transition-colors">
-                    <td className="px-2 sm:px-5 py-3 sm:py-[17.5px] align-middle">
+                    <td className="px-2 sm:px-5 py-3 sm:py-[17.5px] align-middle [overflow-wrap:anywhere]">
                       <span className="font-inter font-normal text-[12px] sm:text-[14px] text-[#030711] leading-5">
                         {user.full_name}
                       </span>
                     </td>
-                    <td className="px-2 sm:px-3 py-3 sm:py-[17.5px] align-middle">
+                    <td className="px-2 sm:px-3 py-3 sm:py-[17.5px] align-middle [overflow-wrap:anywhere]">
                       <span className="font-inter font-normal text-[11px] sm:text-[14px] text-[#030711] leading-5">
                         {user.email}
                       </span>

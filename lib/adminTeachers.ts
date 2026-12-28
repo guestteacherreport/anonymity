@@ -257,25 +257,30 @@ export function parseTeacherListPayload(
 // teacher with at least one counted version-2 rating review (rating_review_count
 // > 0) has a risk that belongs to the new Teacher Rating, so for every other row
 // the risk is blanked (the page then shows N/A). The function is not changed: one
-// extra read of rating_review_count for the page's ids. If that read fails the
-// risk is hidden for the whole page (fail closed) rather than shown unverified.
+// extra read of rating_review_count and rating_avg (the Avg Rating column) for
+// the page's ids. If that read fails, risk and rating are hidden for the whole
+// page (fail closed) rather than shown unverified.
 // Note: the risk FILTER still runs inside the function on the stored value.
 async function keepOnlyV2Risk(db: Db, teachers: TeacherRow[]): Promise<TeacherRow[]> {
   if (teachers.length === 0) return teachers;
-  const rated = new Set<number>();
+  const rated = new Map<number, { rating_avg: number | string | null; rating_review_count: number }>();
   try {
     const { data, error } = await db
       .from("teachers")
-      .select("id, rating_review_count")
+      .select("id, rating_review_count, rating_avg")
       .in("id", teachers.map((t) => t.id));
     if (error) throw error;
-    for (const row of (data ?? []) as { id: number; rating_review_count: number | null }[]) {
-      if (Number(row.rating_review_count) > 0) rated.add(Number(row.id));
+    for (const row of (data ?? []) as { id: number; rating_review_count: number | null; rating_avg: number | string | null }[]) {
+      const count = Number(row.rating_review_count);
+      if (count > 0) rated.set(Number(row.id), { rating_avg: row.rating_avg, rating_review_count: count });
     }
   } catch (error) {
     console.error("Admin teachers list: could not read rating_review_count; hiding risk on this page:", error);
   }
-  return teachers.map((t) => (rated.has(Number(t.id)) ? t : { ...t, risk: null }));
+  return teachers.map((t) => {
+    const rating = rated.get(Number(t.id));
+    return rating ? { ...t, ...rating } : { ...t, risk: null, rating_avg: null, rating_review_count: 0 };
+  });
 }
 
 // List: one database call (admin_search_teachers) returns the page and the

@@ -109,40 +109,6 @@ function ReportsPageContent() {
   const [itemsPerPage, setItemsPerPage] = useState(DEFAULT_PAGE_SIZE);
 
   const ReportDetails = () => {
-    const ratingItems = [
-      {
-        label: "Classroom Behavior",
-        value: selectedReport?.classroom_behavior,
-        max: 5,
-      },
-      {
-        label: "Lesson Preparedness",
-        value: selectedReport?.lesson_preparedness,
-        max: 5,
-      },
-      {
-        label: "Staff Friendliness",
-        value: selectedReport?.staff_friendliness,
-        max: 5,
-      },
-      {
-        label: "School Cleanliness",
-        value: selectedReport?.school_cleanliness,
-        max: 5,
-      },
-      {
-        label: "Support Level",
-        value: selectedReport?.support_level,
-        max: 5,
-      },
-    ];
-
-    const averageRating =
-      ratingItems.reduce(
-        (sum, item) => sum + Number(item.value || 0),
-        0
-      ) / ratingItems.length;
-
     // Feature 2.3: new-format reports show the two rating sections.
     const ratingGroups = getRatingGroups(selectedReport as any);
     if (ratingGroups) {
@@ -170,26 +136,7 @@ function ReportsPageContent() {
       );
     }
 
-    return (
-      <>
-        <div className="px-7 py-6 flex items-start gap-8">
-          <div className="flex flex-col items-center gap-3 flex-shrink-0">
-            <ScoreCircle score={averageRating} />
-            <StarRating count={averageRating} />
-
-            <span className="font-outfit text-xs text-[#6B7280] -mt-1">
-              Overall
-            </span>
-          </div>
-
-          <div className="flex flex-col gap-[10px] flex-1">
-            {ratingItems?.map((r) => (
-              <RatingBar key={r.label} {...r} />
-            ))}
-          </div>
-        </div>
-      </>
-    );
+    return null;
   };
 
   const actionDeps = {

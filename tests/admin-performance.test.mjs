@@ -242,8 +242,8 @@ test("teachers: loads in place like Users & Roles (real header, stat loader, ske
   // The Suspense fallback (before useSearchParams can run) stays.
   assert.match(src, /<Suspense fallback=\{<TeachersListSkeleton \/>\}>/);
   // Table body shows skeleton rows while the first page loads.
-  assert.match(src, /initialLoading \? \(\s*<>\s*<tr className="sr-only">\s*<td colSpan=\{6\} role="status">Loading teachers\.\.\.<\/td>/);
-  assert.match(src, /<SkeletonTableRows columns=\{6\} rows=\{8\} \/>/);
+  assert.match(src, /initialLoading \? \(\s*<>\s*<tr className="sr-only">\s*<td colSpan=\{7\} role="status">Loading teachers\.\.\.<\/td>/);
+  assert.match(src, /<SkeletonTableRows columns=\{7\} rows=\{8\} \/>/);
   // Pagination is not shown until there is a total to describe.
   assert.match(src, /\{!initialLoading && \(\s*<Pagination\b/);
   // Both pages share the stat-tile loader.
@@ -258,7 +258,7 @@ test("skeletons use the real column headings and never show data or counts", () 
   const sk = read("app/components/AdminSkeletons.tsx");
   assert.match(sk, /"ID", "Job ID", "School", "Teacher", "Sentiment Analysis", "Submitted By", "Submission Date", "Status", "Actions"/);
   assert.match(sk, /"School Name", "Association", "School Year", "Location", "Teachers", "Risk", "Rating Reviews", "Actions"/);
-  assert.match(sk, /"Teacher", "School", "State", "Status", "Risk", "Actions"/);
+  assert.match(sk, /"Teacher", "School", "State", "Avg Rating", "Risk", "Status", "Actions"/);
   assert.match(sk, /role="status"/);
   assert.match(sk, /aria-busy="true"/);
   // No numbers/values: no toLocaleString, no "No ... found", no error wording.
@@ -271,7 +271,7 @@ test("skeleton headings match the page tables' rendered headings, same count and
   for (const [page, fn, cols] of [
     ["reports", "ReportsListSkeleton", ["ID", "Job ID", "School", "Teacher", "Sentiment Analysis", "Submitted By", "Submission Date", "Status", "Actions"]],
     ["schools", "SchoolsListSkeleton", ["School Name", "Association", "School Year", "Location", "Teachers", "Risk", "Rating Reviews", "Actions"]],
-    ["teachers", "TeachersListSkeleton", ["Teacher", "School", "State", "Status", "Risk", "Actions"]],
+    ["teachers", "TeachersListSkeleton", ["Teacher", "School", "State", "Avg Rating", "Risk", "Status", "Actions"]],
   ]) {
     const src = stripComments(pageOf(page));
     const heads = [...src.matchAll(/<th[^>]*>\s*([^<]+?)\s*<\/th>/g)].map((m) => m[1]);

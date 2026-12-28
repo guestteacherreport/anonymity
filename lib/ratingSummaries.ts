@@ -3,8 +3,7 @@
 // after apply_report_aggregates() has committed, can never undo or skip the
 // counters, and swallows its own errors.
 //
-// The prompts are copies of the ones in lib/incrementSchoolAnalytics.ts and
-// lib/updateTeacherAnalytics.ts (which stay unedited for legacy reports). The
+// The
 // refresh schedule is new-format only (see dueForSummary) and is driven by the
 // post-update totals the SQL function returns - the school and the teacher each
 // follow their own total.

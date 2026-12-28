@@ -30,9 +30,6 @@ import {
   aggregateRatingValue,
   aggregateReviewCount,
   aggregateReviewCountText,
-  earlierReviewsText,
-  legacyReviewCount,
-  legacyRatingValue,
   hasNewRatings,
   ratingUpdateState,
   AUTO_RETRY_LIMIT,
@@ -195,10 +192,9 @@ test("the formatter truncates: no rounding step and no cap in its source", () =>
   assert.ok(code.includes("Math.floor(hundredths / 10)"));
 });
 
-test("aggregateRatingText and earlierReviewsText use the same display rule", () => {
+test("aggregateRatingText uses the one-decimal display rule", () => {
   assert.equal(aggregateRatingText({ rating_review_count: 3, rating_avg: 3.86, total_reports: 3 }), "3.8");
   assert.equal(aggregateRatingText({ rating_review_count: 2, rating_avg: 3.99, total_reports: 2 }), "3.9");
-  assert.ok(earlierReviewsText({ rating_review_count: 1, rating_avg: 4, total_reports: 3, avg_rating: 3.86 }).includes("3.8"));
 });
 
 test("the AI prompt keeps its own two-decimal truncation, separate from the display", () => {
@@ -250,10 +246,8 @@ test("every aggregate rating display goes through the shared one-decimal formatt
     assert.ok(!/toFixed\(2\)/.test(read(f)), f);
   }
   const rq = read("lib/reviewQuestions.ts");
-  const text = rq.slice(rq.indexOf("export function aggregateRatingText"), rq.indexOf("// \"Earlier reviews\" line"));
+  const text = rq.slice(rq.indexOf("export function aggregateRatingText"), rq.indexOf("// \"3 rating reviews\""));
   assert.ok(text.includes("formatAggregateRating(v)") && !text.includes("toFixed"));
-  const earlier = rq.slice(rq.indexOf("export function earlierReviewsText"), rq.indexOf("// \"12 reviews\""));
-  assert.ok(!earlier.includes("toFixed"));
 });
 
 test("per-review ratings show one exact decimal", () => {
@@ -270,9 +264,8 @@ test("ratingsToColumns writes only the ten rating_ columns", () => {
   assert.equal(cols.rating_classroom_management, 3);
 });
 
-test("legacy rows keep their original five-question details; v2 rows show both groups", () => {
-  const legacy = reviewDetailItems({ classroom_behavior: 4, lesson_preparedness: 3, staff_friendliness: 5, school_cleanliness: 2, support_level: 1 });
-  assert.equal(legacy.length, 5);
+test("rating details: nothing without the ten answers; v2 rows show both groups", () => {
+  assert.deepEqual(reviewDetailItems({ classroom_behavior: 4 }), []);
   assert.equal(getRatingGroups({ classroom_behavior: 4 }), null);
   const row = { rating_version: 2, rating_teacher_average: "4.0000", rating_school_average: "3.0000",
     ...Object.fromEntries(REVIEW_QUESTIONS.map((q) => [q.column, full[q.key]])) };
@@ -292,34 +285,10 @@ test("aggregate display: a legacy-only teacher / school has NO rating until its 
   // The 12 legacy reports are Total Reports only; they are not Rating Reviews.
   assert.equal(aggregateReviewCount(legacy), 0);
   assert.equal(aggregateReviewCountText(legacy), "0 rating reviews");
-  assert.equal(earlierReviewsText(legacy), null);
   // Even a stray stored rating_avg cannot make a rating without a counted review.
   assert.equal(aggregateRatingValue({ ...legacy, rating_avg: 4.5 }), null);
   // And a legacy avg_rating never becomes the headline when version-2 reviews exist.
   assert.equal(aggregateRatingValue({ avg_rating: 4.9, total_reports: 5, rating_review_count: 1, rating_avg: 3.1 }), 3.1);
-});
-
-test("aggregate display: new rating is the headline; legacy shown separately as earlier reviews", () => {
-  const mixed = { avg_rating: 4.2, total_reports: 13, rating_review_count: 3, rating_avg: "3.96" };
-  assert.equal(hasNewRatings(mixed), true);
-  assert.equal(aggregateRatingText(mixed), "3.9");
-  assert.equal(aggregateRatingValue(mixed), 3.96);
-  assert.equal(aggregateReviewCount(mixed), 3);
-  assert.equal(aggregateReviewCountText(mixed), "3 rating reviews");
-  assert.equal(legacyReviewCount(mixed), 10);
-  assert.equal(legacyRatingValue(mixed), 4.2);
-  assert.equal(earlierReviewsText(mixed), "Earlier reviews: 4.2 (10 reviews)");
-  // A teacher's legacy figure is return-based, never a star average, and says so.
-  assert.equal(earlierReviewsText(mixed, "teacher"),
-    'Earlier reviews: 4.2 from "Would you return?" answers, not star ratings (10 reviews)');
-  assert.equal(aggregateReviewCountText({ ...mixed, total_reports: 1, rating_review_count: 1 }), "1 rating review");
-});
-
-test("aggregate display: new reviews only (nothing earlier) shows no earlier line", () => {
-  const onlyNew = { avg_rating: 0, total_reports: 2, rating_review_count: 2, rating_avg: "4.50" };
-  assert.equal(earlierReviewsText(onlyNew), null);
-  assert.equal(legacyReviewCount(onlyNew), 0);
-  assert.equal(aggregateRatingText(onlyNew), "4.5");
 });
 
 test("rating update state: published, counted-later and capped reports", () => {
@@ -333,29 +302,6 @@ test("rating update state: published, counted-later and capped reports", () => {
   assert.equal(ratingUpdateState({ ...base, feedback_only: true }), "none");
   assert.equal(ratingUpdateState({ ...base, rating_version: 1 }), "none");
   assert.equal(ratingUpdateState(null), "none");
-});
-
-test("legacy weighting model: a legacy report after new-format reports does not dilute avg_rating", () => {
-  // Mirrors the formula in incrementSchoolAnalytics / updateTeacherAnalytics.
-  const publishLegacy = (row, rating) => {
-    const legacyCount = Math.max(0, row.total_reports - row.rating_review_count);
-    const avg = legacyCount === 0 ? rating : (row.avg_rating * legacyCount + rating) / (legacyCount + 1);
-    return { ...row, total_reports: row.total_reports + 1, avg_rating: Number(avg.toFixed(2)) };
-  };
-  const applyNew = (row) => ({ ...row, total_reports: row.total_reports + 1, rating_review_count: row.rating_review_count + 1 });
-  let row = { total_reports: 0, rating_review_count: 0, avg_rating: 0 };
-  row = publishLegacy(row, 4);
-  row = publishLegacy(row, 2);                 // legacy mean 3
-  assert.equal(row.avg_rating, 3);
-  row = applyNew(applyNew(applyNew(row)));     // three new-format reviews: avg_rating untouched
-  assert.equal(row.avg_rating, 3);
-  assert.equal(row.total_reports, 5);
-  row = publishLegacy(row, 5);                 // legacy mean of 4, 2, 5
-  assert.equal(row.avg_rating, 3.67);
-  assert.equal(row.total_reports - row.rating_review_count, 3);
-  // With no new-format reviews it is the original weighting.
-  let plain = { total_reports: 2, rating_review_count: 0, avg_rating: 3 };
-  assert.equal(publishLegacy(plain, 5).avg_rating, 3.67);
 });
 
 // ── CSV ─────────────────────────────────────────────────────────────────────
@@ -375,7 +321,7 @@ const APPENDED_CSV_HEADERS = [
   "School Rating",
 ];
 
-test("CSV: existing columns keep their order; the twelve new columns follow User ID by name and order; internal columns hidden", () => {
+test("CSV: the twelve rating columns follow Grade Level; retired and internal columns are not exported", () => {
   const base = { id: 1, created_at: "2026-12-20T10:00:00Z", status: 2, feedback_only: false, school_name: "S", user_id: 9, classroom_behavior: 4 };
   const answers = [5, 4, 3, 4, 4, 2, 3, 4, 5, 1];
   const v2 = { ...base, id: 2, classroom_behavior: null, rating_version: 2, rating_aggregated_at: "x", rating_aggregation_attempts: 0, rating_aggregation_last_attempt_at: null,
@@ -385,24 +331,27 @@ test("CSV: existing columns keep their order; the twelve new columns follow User
   const lines = csv.split("\r\n");
   const header = lines[0].split(",");
   assert.equal(header.indexOf("Report ID"), 0);
-  assert.deepEqual(header.slice(header.indexOf("User ID") + 1), APPENDED_CSV_HEADERS);
+  const start = header.indexOf("Grade Level") + 1;
+  assert.deepEqual(header.slice(start, start + APPENDED_CSV_HEADERS.length), APPENDED_CSV_HEADERS);
+  assert.equal(header.at(-1), "User ID");
+  for (const gone of ["Classroom Behavior (1-5)", "Support Level (1-5)", "Classroom Behavior", "Average Rating", "Sentiments"]) {
+    assert.ok(!header.includes(gone), gone);
+  }
   assert.ok(!header.some((h) => /Rating Version|Aggregat/i.test(h)));
   // Newest first is by created_at; both rows share it, so locate by Report ID.
   const rows = Object.fromEntries(lines.slice(1).map((l) => { const c = l.split(","); return [c[0], c]; }));
-  const tail = (id) => rows[id].slice(header.indexOf("User ID") + 1);
+  const tail = (id) => rows[id].slice(start, start + APPENDED_CSV_HEADERS.length);
   // Per-review ratings keep their exact value: one decimal, never the raw numeric.
   assert.deepEqual(tail("2"), ["5", "4", "3", "4", "4", "2", "3", "4", "5", "1", "4.0", "3.0"]);
-  // A legacy row keeps its legacy columns and leaves every new column blank.
+  // A row without answers leaves every rating column blank.
   assert.deepEqual(tail("1"), APPENDED_CSV_HEADERS.map(() => ""));
-  assert.equal(rows["1"][header.indexOf("Classroom Behavior (1-5)")], "4");
-  assert.equal(rows["2"][header.indexOf("Classroom Behavior (1-5)")], "");
 });
 
 test("CSV per-review rating formatting is exact and never rounds a non-multiple of 0.2 up", () => {
   const row = (t, s) => ({ id: 3, created_at: "2026-12-20T10:00:00Z", rating_teacher_average: t, rating_school_average: s });
-  const header = buildReportsCsv([row(4.2, "3.8000000000000000")], "UTC").replace(/^\uFEFF/, "").split("\r\n");
-  const cols = header[1].split(",");
-  assert.deepEqual(cols.slice(-2), ["4.2", "3.8"]);
+  const [header, line] = buildReportsCsv([row(4.2, "3.8000000000000000")], "UTC").replace(/^\uFEFF/, "").split("\r\n").map((l) => l.split(","));
+  assert.equal(line[header.indexOf("Teacher Rating")], "4.2");
+  assert.equal(line[header.indexOf("School Rating")], "3.8");
 });
 
 // ── AI prompts ──────────────────────────────────────────────────────────────
@@ -472,42 +421,11 @@ test("cron: only version 2, claims publication before aggregating", () => {
   assert.ok(src.includes("repairUnaggregatedReports"));
 });
 
-test("publishReport dispatches on version and throws for blocked v1", () => {
+test("publishReport throws for a non version-2 report before aggregating", () => {
   const src = read("lib/publishReport.ts");
-  assert.ok(src.indexOf("Number(report.rating_version) === 2") < src.indexOf("isLegacyReportBlocked(report)"));
-  assert.ok(src.indexOf("isLegacyReportBlocked(report)") < src.indexOf("incrementSchoolAnalytics(report)"));
-});
-
-test("legacy analytics files: legacy-only weighting, risk deferred once new-format ratings exist, sentiment untouched", () => {
-  const school = read("lib/incrementSchoolAnalytics.ts");
-  const teacher = read("lib/updateTeacherAnalytics.ts");
-  assert.ok(school.includes("Number(school.rating_review_count || 0)"));
-  assert.ok(school.includes("Math.max(0, currentTotal - newFormatCount)"));
-  assert.ok(/school\.avg_rating\s*\*\s*legacyCount\s*\+/.test(school));
-  assert.ok(school.includes("/ (legacyCount + 1)"));
-  assert.ok(school.includes("...(newFormatCount === 0 && { calculated_risk: calculatedRisk })"));
-  assert.ok(/\n\s+sentiment,\n/.test(school), "schools.sentiment is still written by the legacy publisher");
-  assert.ok(/total_reports: newTotal/.test(school) && /total_reviews:/.test(school), "shared counters still advance");
-  assert.ok(teacher.includes("rating_review_count"));
-  assert.ok(teacher.includes("Math.max(0, currentReports - newFormatCount)"));
-  assert.ok(teacher.includes("(currentAvg * legacyReports + newRating) /"));
-  assert.ok(teacher.includes("(legacyReports + 1)"));
-  assert.equal((teacher.match(/\.\.\.riskUpdate,/g) || []).length, 1, "the single analytics update defers risk");
-  assert.ok(!/\n\s+risk,\n/.test(teacher), "risk is only written through riskUpdate");
-  // riskUpdate is built AFTER risk has been classified.
-  assert.ok(teacher.indexOf("const riskUpdate") > teacher.indexOf('risk = "High"'));
-  // total_reports still weights the return percentages for every report.
-  assert.ok(teacher.includes("currentReports;"));
-});
-
-test("legacy analytics are imported only by publishReport", () => {
-  const walk = (dir) => readdirSync(new URL(`../${dir}`, import.meta.url), { withFileTypes: true })
-    .flatMap((e) => e.isDirectory() ? walk(`${dir}/${e.name}`) : [`${dir}/${e.name}`]);
-  const files = [...walk("app"), ...walk("lib")].filter((f) => /\.(ts|tsx)$/.test(f));
-  for (const f of files) {
-    if (f === "lib/publishReport.ts" || f.startsWith("lib/incrementSchool") || f.startsWith("lib/updateTeacher")) continue;
-    assert.ok(!/^\s*import[^;]*(incrementSchoolAnalytics|updateTeacherAnalytics)/m.test(read(f)), f);
-  }
+  const guard = src.indexOf("Number(report.rating_version) !== 2");
+  assert.ok(guard > 0 && src.indexOf("throw new Error", guard) < src.indexOf("runAggregation(report"));
+  assert.ok(!/\.from\(/.test(src), "publishReport itself touches no table");
 });
 
 gitTest("reject route is unchanged", () => {
@@ -605,23 +523,6 @@ function topLevelKeys(src, marker) {
   }
   return [...top.matchAll(/(?:^|[\s,])([a-z_]+)\s*:/g)].map((m) => m[1]);
 }
-
-test("legacy write key-parity: every column the legacy code updates is written by the SQL function or deliberately excluded", () => {
-  // Keys of the real payload objects the legacy code writes, found by matching
-  // braces (not by indentation): the school payload object and the teacher update.
-  const keys = new Set([
-    ...topLevelKeys(read("lib/incrementSchoolAnalytics.ts"), "const schoolUpdatePayload = {"),
-    ...topLevelKeys(read("lib/updateTeacherAnalytics.ts"), '.from("teachers")\n    .update({'),
-  ]);
-  assert.ok(keys.size >= 15, "the payload parser found the legacy update objects");
-  const excluded = new Set(["avg_rating", "sentiment", "calculated_risk", "risk", "ai_summary"]);
-  const fn = code.slice(code.indexOf("create or replace function public.apply_report_aggregates"), code.indexOf("create or replace function public.record_rating_aggregation_failure"));
-  const counterKeys = ["total_reports", "total_reviews", "return_to_school_percentage", "school_yes", "school_no", "school_maybe", "teacher_yes", "teacher_no", "teacher_maybe",
-    "positive_reports", "neutral_reports", "negative_reports", "high_risk_reports", "high_risk_percentage", "return_to_teacher_percentage"];
-  for (const k of counterKeys) { assert.ok(keys.has(k), `legacy no longer writes ${k}?`); assert.ok(fn.includes(`${k} =`), `SQL missing ${k}`); }
-  assert.ok(fn.includes("calculated_risk =") && fn.includes("risk = v_risk"));
-  for (const k of excluded) assert.ok(!new RegExp(`\\b${k}\\s*=`).test(fn.replace(/calculated_risk =|risk = v_risk/g, "")) || ["calculated_risk", "risk"].includes(k));
-});
 
 test("rollback refuses to run when version-2 reports exist, with no override", () => {
   const down = read("supabase/rollback/20261216000000_new_review_ratings_down.sql").replace(/--.*$/gm, "");
@@ -804,58 +705,6 @@ test("admin UI: the retry panel is rendered by ViewReport and calls the admin ro
 });
 
 // ── Corrections: teacher analytics, rollback lock, retry panel, admin labels ─
-
-test("teacher analytics: the read throws on error, selects every field the calculation uses, and a missing row is not an error", () => {
-  const src = read("lib/updateTeacherAnalytics.ts");
-  const reader = src.slice(src.indexOf("export async function readTeacherAnalytics"), src.indexOf("export async function updateTeacherAnalytics"));
-  assert.ok(reader.includes(".select(TEACHER_ANALYTICS_COLUMNS)") && reader.includes(".maybeSingle()"));
-  const check = reader.indexOf("if (error)");
-  assert.ok(check > 0 && reader.indexOf("throw new Error", check) > check && reader.indexOf("return data", check) > check);
-  // The selected columns are exactly what the calculation reads from `analytics`.
-  const columns = src.match(/TEACHER_ANALYTICS_COLUMNS =\s*"([^"]+)"/)[1].split(",");
-  const used = new Set([...src.matchAll(/analytics\?\.([a-z_]+)/g)].map((m) => m[1]));
-  for (const field of used) assert.ok(columns.includes(field), `${field} is read but not selected`);
-  for (const field of ["rating_review_count", "total_reports", "avg_rating", "high_risk_reports", "return_to_teacher_percentage"]) {
-    assert.ok(columns.includes(field), `${field} must be selected`);
-  }
-  assert.ok(columns.includes("ai_summary"), "ai_summary is used for the summary prompt");
-  // update: reads itself unless the caller already did, and never before the check.
-  const update = src.slice(src.indexOf("export async function updateTeacherAnalytics"));
-  assert.ok(update.includes("preloaded ? preloaded.analytics : await readTeacherAnalytics(teacherId)"));
-  assert.ok(update.indexOf("readTeacherAnalytics(teacherId)") < update.indexOf(".update("));
-});
-
-test("publishReport: a failed teacher read is detected before any monthly, school or teacher write", () => {
-  const src = read("lib/publishReport.ts");
-  const read1 = src.indexOf("await readTeacherAnalytics(report.teacher_id)");
-  assert.ok(read1 > 0);
-  const legacy = src.indexOf("isLegacyReportBlocked(report)");
-  assert.ok(legacy > 0 && read1 > legacy, "the legacy path only");
-  for (const write of ['.from("school_monthly_stats")', ".upsert(", "incrementSchoolAnalytics(report)", "updateTeacherAnalytics(report"]) {
-    assert.ok(read1 < src.indexOf(write, legacy), `${write} must come after the teacher read`);
-  }
-  // The same row is reused (no second read, no duplicate update).
-  assert.ok(src.includes("updateTeacherAnalytics(report, teacherAnalytics)"));
-  assert.equal((src.match(/updateTeacherAnalytics\(/g) || []).length, 1);
-  assert.equal((src.match(/incrementSchoolAnalytics\(/g) || []).length, 1);
-  assert.equal((src.match(/readTeacherAnalytics\(/g) || []).length, 1);
-});
-
-test("teacher analytics: missing feedback text or a summary failure only skips the optional summary", () => {
-  const src = read("lib/updateTeacherAnalytics.ts");
-  assert.ok(!/if \(!feedbackText\.trim\(\)\) \{\s*return;/.test(src), "no early return before the analytics update");
-  assert.ok(src.includes("if (feedbackText.trim())"));
-  assert.equal((src.match(/\.from\("teachers"\)\s*\.update\(/g) || []).length, 1, "one unconditional analytics update");
-  // The update comes after the summary try/catch, and carries the summary only when one was made.
-  const updateAt = src.search(/\.from\("teachers"\)\s*\.update\(/);
-  assert.ok(updateAt > src.indexOf("Teacher summary generation failed"), "the analytics update runs after the summary try/catch");
-  assert.ok(src.includes("...(summaryUpdate ?? {}),"));
-  for (const field of ["total_reports: totalReports", "high_risk_reports: highRiskReports", "avg_rating: avgRating", "return_to_teacher_percentage: returnToTeacherPercentage", "teacher_yes:", "teacher_no:", "teacher_maybe:"]) {
-    assert.ok(src.includes(field), field);
-  }
-  // Same cadence as before: first report and every 5th.
-  assert.ok(src.includes("totalReports === 1 ||") && src.includes("totalReports % 5 === 0"));
-});
 
 test("rollback: public.reports is locked against writes before the guard, after lock_timeout", () => {
   const down = stripSql(read("supabase/rollback/20261216000000_new_review_ratings_down.sql"));

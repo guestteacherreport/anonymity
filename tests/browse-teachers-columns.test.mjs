@@ -25,8 +25,8 @@ const EVIDENCE = {
   risk: ["lib/ratingSummaries.ts", "rating_avg, risk, rating_review_count"],
   rating_avg: ["lib/ratingSummaries.ts", "rating_avg"],
   rating_review_count: ["lib/ratingSummaries.ts", "rating_review_count"],
-  return_to_teacher_percentage: ["lib/updateTeacherAnalytics.ts", "return_to_teacher_percentage"],
-  total_reports: ["lib/updateTeacherAnalytics.ts", "total_reports"],
+  return_to_teacher_percentage: ["supabase/migrations/20261216000000_new_review_ratings.sql", "return_to_teacher_percentage ="],
+  total_reports: ["supabase/migrations/20261216000000_new_review_ratings.sql", "total_reports ="],
   ai_summary: ["lib/ratingSummaries.ts", "ai_summary"],
 };
 
@@ -62,7 +62,7 @@ test("/api/view-teacher/[id] selects only columns the repository already uses on
   const src = read("app/api/view-teacher/[id]/route.ts");
   const m = src.match(/\.select\(\s*"([^"]+)"/);
   const columns = m[1].replace(/schools\s*\(\s*school_name\s*\)/, "").split(",").map((c) => c.trim()).filter(Boolean);
-  const more = { teacher_yes: ["lib/updateTeacherAnalytics.ts", "teacher_yes"], teacher_no: ["lib/updateTeacherAnalytics.ts", "teacher_no"], teacher_maybe: ["lib/updateTeacherAnalytics.ts", "teacher_maybe"] };
+  const more = { teacher_yes: ["supabase/migrations/20261216000000_new_review_ratings.sql", "teacher_yes ="], teacher_no: ["supabase/migrations/20261216000000_new_review_ratings.sql", "teacher_no ="], teacher_maybe: ["supabase/migrations/20261216000000_new_review_ratings.sql", "teacher_maybe ="] };
   for (const c of columns) {
     const [file, needle] = EVIDENCE[c] || more[c] || [];
     assert.ok(file, `column "${c}" has no verified use on teachers`);

@@ -4,6 +4,7 @@ import Pagination, { PaginationControls } from "@/app/components/Pagination";
 import { LocationFilterIcon, RiskFilterIcon, StatusFilterIcon, FilterValueLabel } from "@/app/components/FilterIcons";
 import { DeleteWarningIcon } from "@/lib/icons";
 import { ASTERISK_SEARCH_MESSAGE, describeFilterHiding, listSearchProblem, normalizeSearchTerm } from "@/lib/adminTeachers";
+import { aggregateRatingValue, formatAggregateRating, hasNewRatings } from "@/lib/reviewQuestions";
 import type { TeacherStats } from "@/lib/adminTeacherStats";
 import {
   hasActiveTeacherFilters,
@@ -12,6 +13,7 @@ import {
   serializeTeacherListState,
   type TeacherListState,
 } from "@/lib/pagination";
+import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import toast from "react-hot-toast";
@@ -34,6 +36,9 @@ interface TeacherRow {
   status: number | string | null;
   risk: string | null;
   total_reports: number | null;
+  // Version-2 rating; rating_review_count 0 means no rating yet.
+  rating_avg?: number | string | null;
+  rating_review_count?: number | null;
   // null when the teacher has no school (shown with "—" in the table)
   school_id: number | null;
   schools: SchoolOption | null;
@@ -797,8 +802,9 @@ function TeachersPageContent() {
                 <th scope="col" className={TH_CLS}>Teacher</th>
                 <th scope="col" className={TH_CLS}>School</th>
                 <th scope="col" className={TH_CLS}>State</th>
-                <th scope="col" className={TH_CLS}>Status</th>
+                <th scope="col" className={TH_CLS}>Avg Rating</th>
                 <th scope="col" className={TH_CLS}>Risk</th>
+                <th scope="col" className={TH_CLS}>Status</th>
                 <th scope="col" className={TH_CLS}>Actions</th>
               </tr>
             </thead>
@@ -806,13 +812,13 @@ function TeachersPageContent() {
               {initialLoading ? (
                 <>
                   <tr className="sr-only">
-                    <td colSpan={6} role="status">Loading teachers...</td>
+                    <td colSpan={7} role="status">Loading teachers...</td>
                   </tr>
-                  <SkeletonTableRows columns={6} rows={8} />
+                  <SkeletonTableRows columns={7} rows={8} />
                 </>
               ) : error ? (
                 <tr>
-                  <td colSpan={6} role="alert" className="px-4 py-8 text-center font-inter text-sm text-[#E53E3E]">
+                  <td colSpan={7} role="alert" className="px-4 py-8 text-center font-inter text-sm text-[#E53E3E]">
                     {error}{" "}
                     <button type="button" onClick={reload} className="underline cursor-pointer">
                       Retry
@@ -821,7 +827,7 @@ function TeachersPageContent() {
                 </tr>
               ) : teachers.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-4 py-8 text-center font-inter text-sm text-[#6F6C70]">
+                  <td colSpan={7} className="px-4 py-8 text-center font-inter text-sm text-[#6F6C70]">
                     {filtered ? "No teachers match your search or filters." : "No teachers found."}
                   </td>
                 </tr>
@@ -833,16 +839,18 @@ function TeachersPageContent() {
                     <tr key={t.id} className="border-b border-[#F2F4F7] hover:bg-[#F8FAFF] transition-colors">
                       <td className={TD_CLS}>{t.name}</td>
                       <td className={TD_CLS}>
-                        {t.schools?.school_name || "—"}
+                        {t.schools?.school_name ? (
+                          <Link href={`/admin/schools/${t.schools.id}`}>
+                            {t.schools.school_name}
+                          </Link>
+                        ) : (
+                          "—"
+                        )}
                         {t.schools?.city ? <span className="block text-[11px] text-[#6F6C70]">{t.schools.city}</span> : null}
                       </td>
                       <td className={TD_CLS}>{t.schools?.state || "—"}</td>
                       <td className={`${TD_CLS} whitespace-nowrap`}>
-                        <span
-                          className={`inline-flex items-center px-2 sm:px-3 py-0.5 sm:py-1 rounded-md text-[10px] sm:text-[13px] ${active ? "bg-[#E6FBF0] text-[#22A45D]" : "bg-[#F6F6F6] text-[#030711]"}`}
-                        >
-                          {active ? "Active" : "Inactive"}
-                        </span>
+                        {hasNewRatings(t) ? `${formatAggregateRating(aggregateRatingValue(t))}/5` : "N/A"}
                       </td>
                       <td className={`${TD_CLS} whitespace-nowrap`}>
                         {risk ? (
@@ -854,6 +862,13 @@ function TeachersPageContent() {
                         ) : (
                           <span className="text-[#6F6C70]">N/A</span>
                         )}
+                      </td>
+                      <td className={`${TD_CLS} whitespace-nowrap`}>
+                        <span
+                          className={`inline-flex items-center px-2 sm:px-3 py-0.5 sm:py-1 rounded-md text-[10px] sm:text-[13px] ${active ? "bg-[#E6FBF0] text-[#22A45D]" : "bg-[#F6F6F6] text-[#030711]"}`}
+                        >
+                          {active ? "Active" : "Inactive"}
+                        </span>
                       </td>
                       <td className={`${TD_CLS} whitespace-nowrap`}>
                         <div className="flex items-center gap-2">

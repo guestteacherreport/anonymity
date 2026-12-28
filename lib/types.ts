@@ -15,11 +15,6 @@ export interface DashboardStats {
   negativeReports: number;
   schoolChange: number;
   totalSchools: number;
-  negativeByClassroomBehavior: number;
-  negativeByLessonPreparedness: number;
-  negativeByStaffFriendliness: number;
-  negativeBySchoolCleanliness: number;
-  negativeBySupportLevel: number;
 }
 
 export type Sentiment = "Positive" | "Negative" | "Neutral";
@@ -51,11 +46,6 @@ export interface Report {
   submitter_name?: string | null;
   submitter_email?: string | null;
   feedback: string;
-  classroom_behavior: number;
-  lesson_preparedness: number;
-  staff_friendliness: number;
-  school_cleanliness: number;
-  support_level: number;
   // Feature 2.3: version 1 = legacy five questions, 2 = ten new questions.
   rating_version?: number;
   rating_classroom_behavior?: number | null;

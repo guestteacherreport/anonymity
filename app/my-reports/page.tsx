@@ -7,7 +7,7 @@ import Header from "@/app/components/Header";
 import Footer from "@/app/components/Footer";
 import PageLoader from "@/app/components/PageLoader";
 import { isCurrentRatingVersion, reviewDetailItems } from "@/lib/reviewQuestions";
-import { AvgRatings, formatDate } from "@/lib/function";
+import { formatDate } from "@/lib/function";
 import { ChatIcon, LocationIcon, SchoolIcon, TeacherIcon } from "@/lib/icons";
 import { ObjectType } from "@/lib/types";
 
@@ -31,11 +31,6 @@ interface Report {
   teacher_name: string;
   grade_level: string;
   created_at: string;
-  staff_friendliness: number;
-  lesson_preparedness: number;
-  classroom_behavior: number;
-  school_cleanliness: number;
-  support_level: number;
   rating_version?: number;
   rating_teacher_average?: number | string | null;
   rating_school_average?: number | string | null;
@@ -399,14 +394,7 @@ function ReportCard({ report, defaultExpanded = false }: { report: Report; defau
                 School Rating <OutlineStars count={Number(report.rating_school_average)} />
               </span>
             </div>
-          ) : (
-          <OutlineStars count={AvgRatings({
-            classroom_behavior: report.classroom_behavior,
-            lesson_preparedness: report.lesson_preparedness, school_cleanliness: report.school_cleanliness,
-            staff_friendliness: report.staff_friendliness,
-            support_level: report.support_level,
-          })} />
-          )}
+          ) : null}
           <div className="flex items-center gap-2.5">
             {report.feedback_only ? (
               <PrivateFeedbackBadge />

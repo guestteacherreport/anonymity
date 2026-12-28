@@ -169,8 +169,8 @@ test("summaries: new-format reports send their five answers, existing-format rep
   assert.equal((teacher.match(/answers \(1-5 stars each\)/g) || []).length, 1);
 });
 
-test("legacy summary queries (existing-format reports) also use the shared limit", () => {
-  for (const f of ["lib/incrementSchoolAnalytics.ts", "lib/updateTeacherAnalytics.ts", "lib/ratingSummaries.ts"]) {
+test("summary queries use the shared limit", () => {
+  for (const f of ["lib/ratingSummaries.ts"]) {
     const src = readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
     assert.ok(!/\.limit\(5\)/.test(src), f);
     assert.ok(src.includes(".limit(SUMMARY_REPORT_LIMIT)"), f);

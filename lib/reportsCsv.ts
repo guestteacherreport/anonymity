@@ -65,20 +65,6 @@ function formatTimestamp(value: unknown, timeZone: string): string {
   return `${parts.month}-${parts.day}-${parts.year} ${parts.hour}:${parts.minute} ${parts.dayPeriod}`;
 }
 
-const RATING_KEYS = [
-  "classroom_behavior",
-  "lesson_preparedness",
-  "staff_friendliness",
-  "school_cleanliness",
-  "support_level",
-];
-
-function averageRating(row: ReportRow): string {
-  const ratings = RATING_KEYS.map((k) => Number(row[k])).filter((n) => n > 0);
-  if (ratings.length === 0) return "";
-  return (ratings.reduce((a, b) => a + b, 0) / ratings.length).toFixed(1);
-}
-
 const field = (key: string) => (row: ReportRow) => text(row[key]);
 
 // Columns in the order they appear in the spreadsheet, grouped as:
@@ -104,36 +90,6 @@ const COLUMNS: (Column & { keys: string[] })[] = [
   { header: "Teacher Name", keys: ["teacher_name"], value: field("teacher_name") },
   { header: "Grade Level", keys: ["grade_level"], value: field("grade_level") },
 
-  { header: "Classroom Behavior (1-5)", keys: ["classroom_behavior"], value: field("classroom_behavior") },
-  { header: "Lesson Preparedness (1-5)", keys: ["lesson_preparedness"], value: field("lesson_preparedness") },
-  { header: "Staff Friendliness (1-5)", keys: ["staff_friendliness"], value: field("staff_friendliness") },
-  { header: "School Cleanliness (1-5)", keys: ["school_cleanliness"], value: field("school_cleanliness") },
-  { header: "Support Level (1-5)", keys: ["support_level"], value: field("support_level") },
-  { header: "Average Rating", keys: [], value: averageRating },
-
-  { header: "Tags", keys: ["tags"], value: field("tags") },
-  { header: "Feedback", keys: ["feedback"], value: field("feedback") },
-  { header: "Would Return to School", keys: ["return_to_school"], value: (r) => mapped(YES_NO_MAYBE)(r.return_to_school) },
-  { header: "School Comment", keys: ["school_comment"], value: field("school_comment") },
-  { header: "Would Return to Teacher", keys: ["return_to_teacher"], value: (r) => mapped(YES_NO_MAYBE)(r.return_to_teacher) },
-  { header: "Teacher Comment", keys: ["teacher_comment"], value: field("teacher_comment") },
-
-  { header: "Publish Immediately", keys: ["publish"], value: (r) => (r.publish === null || r.publish === undefined ? "" : Number(r.publish) === 1 ? "Yes" : "No") },
-  { header: "Publish Delay (days)", keys: ["publish_delay_days"], value: field("publish_delay_days") },
-  { header: "Scheduled Publish Date", keys: ["scheduled_publish_at"], value: (r, tz) => formatTimestamp(r.scheduled_publish_at, tz) },
-
-  { header: "Sentiments", keys: ["sentiments"], value: field("sentiments") },
-  { header: "AI Sentiment", keys: ["AI_sentiment"], value: field("AI_sentiment") },
-  { header: "AI Risk Level", keys: ["AI_riskLevel"], value: field("AI_riskLevel") },
-
-  { header: "School ID", keys: ["school_id"], value: field("school_id") },
-  { header: "Teacher ID", keys: ["teacher_id"], value: field("teacher_id") },
-  { header: "User ID", keys: ["user_id"], value: field("user_id") },
-
-  // Feature 2.3 (new review questions). Appended at the end so every existing
-  // column keeps its position. Blank for reports submitted before the new
-  // questions existed (and the legacy rating columns above are blank for new
-  // reports).
   { header: "Classroom Behavior - Teacher (1-5)", keys: ["rating_classroom_behavior"], value: field("rating_classroom_behavior") },
   { header: "Lesson Preparedness - Teacher (1-5)", keys: ["rating_lesson_preparedness"], value: field("rating_lesson_preparedness") },
   { header: "Classroom Management - Teacher (1-5)", keys: ["rating_classroom_management"], value: field("rating_classroom_management") },
@@ -146,6 +102,25 @@ const COLUMNS: (Column & { keys: string[] })[] = [
   { header: "Welcoming School Environment - School (1-5)", keys: ["rating_welcoming_school_environment"], value: field("rating_welcoming_school_environment") },
   { header: "Teacher Rating", keys: ["rating_teacher_average"], value: (r) => formatReviewRating(r.rating_teacher_average as number | string | null) },
   { header: "School Rating", keys: ["rating_school_average"], value: (r) => formatReviewRating(r.rating_school_average as number | string | null) },
+
+  { header: "Tags", keys: ["tags"], value: field("tags") },
+  { header: "Feedback", keys: ["feedback"], value: field("feedback") },
+  { header: "Would Return to School", keys: ["return_to_school"], value: (r) => mapped(YES_NO_MAYBE)(r.return_to_school) },
+  { header: "School Comment", keys: ["school_comment"], value: field("school_comment") },
+  { header: "Would Return to Teacher", keys: ["return_to_teacher"], value: (r) => mapped(YES_NO_MAYBE)(r.return_to_teacher) },
+  { header: "Teacher Comment", keys: ["teacher_comment"], value: field("teacher_comment") },
+
+  { header: "Publish Immediately", keys: ["publish"], value: (r) => (r.publish === null || r.publish === undefined ? "" : Number(r.publish) === 1 ? "Yes" : "No") },
+  { header: "Publish Delay (days)", keys: ["publish_delay_days"], value: field("publish_delay_days") },
+  { header: "Scheduled Publish Date", keys: ["scheduled_publish_at"], value: (r, tz) => formatTimestamp(r.scheduled_publish_at, tz) },
+
+  { header: "AI Sentiment", keys: ["AI_sentiment"], value: field("AI_sentiment") },
+  { header: "AI Risk Level", keys: ["AI_riskLevel"], value: field("AI_riskLevel") },
+
+  { header: "School ID", keys: ["school_id"], value: field("school_id") },
+  { header: "Teacher ID", keys: ["teacher_id"], value: field("teacher_id") },
+  { header: "User ID", keys: ["user_id"], value: field("user_id") },
+
 ];
 
 // Internal bookkeeping columns: known (so they are not auto-appended as extra
@@ -156,6 +131,13 @@ const INTERNAL_KEYS = [
   "AI_teacherIssues",
   "AI_schoolStrength",
   "AI_schoolIssues",
+  // Columns of the retired five-question form. Still in the table, not exported.
+  "classroom_behavior",
+  "lesson_preparedness",
+  "staff_friendliness",
+  "school_cleanliness",
+  "support_level",
+  "sentiments",
   "rating_version",
   "rating_aggregated_at",
   "rating_aggregation_attempts",

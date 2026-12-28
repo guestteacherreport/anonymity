@@ -131,7 +131,7 @@ export const TeachersListSkeleton = () => (
   <AdminListSkeleton
     title="Teachers"
     label="Loading teachers..."
-    columns={["Teacher", "School", "State", "Status", "Risk", "Actions"]}
+    columns={["Teacher", "School", "State", "Avg Rating", "Risk", "Status", "Actions"]}
     filters={3}
     action
     stats
