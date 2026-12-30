@@ -28,6 +28,7 @@ export default function HighRiskAlertsPage() {
     totalPages: 0,
   });
   const [search, setSearch] = useState("");
+  const [schoolYear, setSchoolYear] = useState<string | null>(null);
   const [loadingAction, setLoadingAction] = useState<string | null>(null);
   const [selectedReport, setSelectedReport] = useState<Report | null>(null);
 
@@ -48,6 +49,7 @@ export default function HighRiskAlertsPage() {
 
       const data = await response.json();
       setTeachers(data.data);
+      setSchoolYear(data.school_year ?? null);
       setPagination({
         page: data.page,
         limit: data.limit,
@@ -95,7 +97,7 @@ export default function HighRiskAlertsPage() {
           High-Risk Alerts
         </h1>
         <p className="font-outfit font-normal text-base sm:text-[18px] text-[#414141] mt-2">
-          All high-risk reports
+          All high-risk reports{schoolYear ? ` · ${schoolYear}` : ""}
         </p>
       </div>
 

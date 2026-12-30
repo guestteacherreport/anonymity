@@ -2,6 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
 import { applyNameSearch, tokenPatterns } from "@/lib/browseList";
 import { parseLimitParam, parsePageParam, totalPastLastPage } from "@/lib/pagination";
+import { getCurrentSchoolYearRecord } from "@/lib/schoolYearRecords";
+import { resolveYearView, yearFields } from "@/lib/schoolYearView";
+import { getCurrentSession } from "@/lib/schoolAccess";
 
 export async function GET(req: NextRequest) {
   try {
@@ -50,11 +53,43 @@ export async function GET(req: NextRequest) {
 
       teacherSchoolIds = teachers?.map(t => t.school_id) || [];
     }
+    // Once school years are set up, ratings and risk are one year's: the current
+    // one, or a past one for admins and guest teachers (lib/schoolYearView.ts).
+    const current = await getCurrentSchoolYearRecord(supabase);
+    if (!current.ok) {
+      return NextResponse.json(
+        { success: false, message: "Failed to fetch schools data" },
+        { status: 500 }
+      );
+    }
+
+    let table = current.value?.id ? "schools_current_year" : "schools";
+    let pastYearId: number | null = null;
+    let yearOptions: Partial<ReturnType<typeof yearFields>> = {};
+    if (current.value?.id) {
+      const session = await getCurrentSession();
+      // The page sends the label ("2025-2026"); the year is its first part.
+      const view = await resolveYearView(supabase, year?.slice(0, 4) ?? null, session?.user?.role);
+      if (!view.ok) {
+        return NextResponse.json(
+          { success: false, message: "Failed to fetch schools data" },
+          { status: 500 }
+        );
+      }
+      if (view.canViewPast && view.year) {
+        yearOptions = yearFields(view);
+        if (view.year.id !== current.value.id) {
+          table = "schools_by_year";
+          pastYearId = view.year.id;
+        }
+      }
+    }
+
     // =========================
     // BASE QUERY
     // =========================
     let query = supabase
-      .from("schools")
+      .from(table)
       .select(
         `
         id,
@@ -75,6 +110,10 @@ export async function GET(req: NextRequest) {
       ).order("school_name", {
         ascending: true,
       });
+
+    if (pastYearId !== null) {
+      query = query.eq("school_year_id", pastYearId);
+    }
 
     // =========================
     // SEARCH
@@ -100,7 +139,10 @@ export async function GET(req: NextRequest) {
     if (hasTeacherSearch && teacherSchoolIds.length > 0) {
       query = query.in("id", teacherSchoolIds);
     }
-    if(year){
+    // The old per-school School Year text. Once school years are set up every
+    // school is in the current year and the rollover does not rewrite that text,
+    // so it no longer filters anything.
+    if (year && !current.value?.id) {
       query = query.eq("school_year", year);
     }
 
@@ -238,6 +280,10 @@ export async function GET(req: NextRequest) {
       // stored schools.total_reports includes legacy version-1 reports, which
       // are shown on the admin Reports listing page alone.
       schools: (schools || []).map((s: any) => ({ ...s, total_reports: s.rating_review_count ?? 0 })),
+      // Set once school years are set up: the page then has no year to choose.
+      school_year: current.value?.label ?? null,
+      // Only for those who may choose another year.
+      ...yearOptions,
       pagination: {
         total: count || 0,
         page,

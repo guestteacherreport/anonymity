@@ -14,6 +14,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { goBackToList } from "@/lib/browseList";
 import { useSession } from "next-auth/react";
+import type { SchoolYearOption } from "@/app/components/YearSelect";
 
 const FileIcon = () => (
   <svg width="19" height="19" viewBox="0 0 17 17" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -129,8 +130,10 @@ interface Review {
 interface TeacherData {
   id: string;
   name: string;
-  school_id: number;
+  school_id: number | null;
   schools: ObjectType;
+  // Sent only for another year than the current one: that year's school.
+  year_school?: { id: number; school_name: string } | null;
   city: string;
   state: string;
   subject?: string;
@@ -412,6 +415,13 @@ const reportSkeleton = () => {
 
 type AccessStatus = "none" | "pending" | "approved" | "rejected" | "revoked";
 
+// The year chosen on Browse Teachers, carried in "?from=". The server ignores it
+// for anyone who may not see past years.
+function yearFromList() {
+  const from = new URLSearchParams(window.location.search).get("from");
+  return new URLSearchParams(from ?? "").get("year")?.slice(0, 4) ?? "";
+}
+
 export default function TeacherDetailPage() {
   const params = useParams();
   const teacherId = params?.id as string;
@@ -429,6 +439,8 @@ export default function TeacherDetailPage() {
   const [isAdmin, setIsAdmin] = useState(false);
   const [loadingAccess, setLoadingAccess] = useState(true);
   const [requestingAccess, setRequestingAccess] = useState(false);
+  const [shownYear, setShownYear] = useState("all");
+  const [schoolYears, setSchoolYears] = useState<SchoolYearOption[]>([]);
   const itemsPerPage = 10;
   const router = useRouter();
 
@@ -487,6 +499,8 @@ export default function TeacherDetailPage() {
   useEffect(() => {
     if (!hasReportAccess) return;
 
+    // A superseded request must not replace a newer answer.
+    let stale = false;
     const fetchReports = async () => {
       try {
         setLoadingReports(true);
@@ -496,11 +510,14 @@ export default function TeacherDetailPage() {
           limit: itemsPerPage.toString(),
           status: activeFilter,
         });
+        const requestedYear = yearFromList();
+        if (requestedYear) params.set("year", requestedYear);
         const response = await fetch(`/api/view-teacher/${teacherId}/reports?${params}`);
         if (!response.ok) {
           throw new Error("Failed to fetch teacher data");
         }
         const data: ApiResponse = await response.json();
+        if (stale) return;
 
         if (data?.success) {
           setReviews(data.reports || []);
@@ -518,38 +535,66 @@ export default function TeacherDetailPage() {
     };
 
     if (currentPage > 0) fetchReports();
+    return () => {
+      stale = true;
+    };
   }, [activeFilter, currentPage, teacherId, hasReportAccess]);
 
   useEffect(() => {
-    if (!teacherId) return;
+    if (!teacherId || sessionStatus === "loading") return;
 
+    let stale = false;
     const fetchTeacherData = async () => {
       try {
         setLoading(true);
 
-        const response = await fetch(`/api/view-teacher/${teacherId}`);
+        const requestedYear = yearFromList();
+        const response = await fetch(`/api/view-teacher/${teacherId}${requestedYear ? `?year=${requestedYear}` : ""}`);
         if (!response.ok) {
           throw new Error("Failed to fetch teacher data");
         }
-        const data: ApiResponse = await response.json();
+        const data: ApiResponse & {
+          school_years?: SchoolYearOption[];
+          selected_year?: string;
+        } = await response.json();
+        if (stale) return;
 
         if (data?.success) {
           setTeacherData(data.teacher);
+          setSchoolYears(data.school_years || []);
+          setShownYear(data.selected_year || "all");
         } else {
           setError("Teacher not found");
         }
       } catch (err) {
+        if (stale) return;
         setError(err instanceof Error ? err.message : "An error occurred");
-        setLoading(false);
         toast.error(err instanceof Error ? err.message : "An error occurred");
       } finally {
-        setLoading(false);
-        setCurrentPage(1);
+        // A superseded request leaves the loading screen to the newer one.
+        if (!stale) {
+          setLoading(false);
+          setCurrentPage(1);
+        }
       }
     };
 
     fetchTeacherData();
-  }, [teacherId]);
+    return () => {
+      stale = true;
+    };
+    // Signing in or out changes which years the server offers.
+  }, [teacherId, sessionStatus]);
+
+  const yearLabel = schoolYears.find((y) => String(y.start_year) === shownYear)?.label;
+  // The school named under the teacher: the shown year's. Never the current one
+  // in place of a year that has none.
+  const shownSchool =
+    teacherData?.year_school !== undefined
+      ? teacherData.year_school
+      : teacherData?.schools
+        ? { id: teacherData.school_id, school_name: teacherData.schools.school_name }
+        : null;
 
   if (loading) {
     return (
@@ -660,7 +705,7 @@ export default function TeacherDetailPage() {
             <span className="font-[Inter] text-sm font-medium">Back</span>
           </button>
           <Link
-            href={`/submit-report?schoolId=${schoolId}&teacherId=${params.id}`}
+            href={schoolId ? `/submit-report?schoolId=${schoolId}&teacherId=${params.id}` : "/submit-report"}
             className="flex items-center justify-center gap-2 py-2 sm:py-2.5 px-4 sm:px-6 rounded-md bg-[#0171F9] text-white font-[Inter] text-xs sm:text-sm font-medium leading-6 hover:bg-blue-700 transition-colors cursor-pointer whitespace-nowrap"
           >
             Submit a Report
@@ -677,9 +722,15 @@ export default function TeacherDetailPage() {
               <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
                 <div className="flex gap-[7px] items-center">
                   <SchoolIcon />
-                  <Link href={`/school/${teacherData.school_id}`} className="text-[#414141] text-sm font-normal leading-[20px] break-words">
-                    {teacherData.schools.school_name}
-                  </Link>
+                  {shownSchool ? (
+                    <Link href={`/school/${shownSchool.id}`} className="text-[#414141] text-sm font-normal leading-[20px] break-words">
+                      {shownSchool.school_name}
+                    </Link>
+                  ) : (
+                    <span className="text-[#414141] text-sm font-normal leading-[20px]">
+                      {teacherData.year_school === null ? `No school recorded for ${yearLabel}` : "No school assigned"}
+                    </span>
+                  )}
                 </div>
                 {/* {teacherData.schools?.school_name && (
                   <span className="inline-flex items-center px-2 sm:px-2.5 py-1 sm:py-1.5 rounded text-xs sm:text-sm bg-[#DFEEFF] text-[#0171F9] font-inter font-semibold leading-[15px]">
@@ -736,8 +787,23 @@ export default function TeacherDetailPage() {
                 </div>
               </div>
             </div>
+
+            {/* The year shown: same style as the figures beside it, at the right */}
+            {yearLabel && (
+              <div className="flex flex-col gap-1 sm:gap-2 sm:ml-auto sm:items-end">
+                <span className="text-[#AFAFB2] font-[Outfit] text-sm sm:text-base font-medium leading-6 sm:leading-7">School Year</span>
+                <div className="flex items-center gap-1.5">
+                  <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#0171F9" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <rect x="3" y="4" width="18" height="18" rx="2" />
+                    <path d="M16 2v4M8 2v4M3 10h18" />
+                  </svg>
+                  <span className="text-[#191C1D] font-[Outfit] text-lg sm:text-xl font-semibold">{yearLabel}</span>
+                </div>
+              </div>
+            )}
           </div>
         </div>
+
 
         {/* Reports Section */}
         <div>

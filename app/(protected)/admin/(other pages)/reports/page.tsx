@@ -20,6 +20,8 @@ import { useState, useEffect, useRef, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import toast from "react-hot-toast";
 import AiSummaryErrorModal from "@/app/components/AiSummaryErrorModal";
+import LinkTeacherModal from "@/app/components/LinkTeacherModal";
+import TeacherLinkHistoryModal from "@/app/components/TeacherLinkHistoryModal";
 import {
   approveReport,
   rejectReport,
@@ -101,6 +103,8 @@ function ReportsPageContent() {
   // and the message of the last failed retry. The failure itself lives on the
   // report row (loaded from the database), so it survives a refresh.
   const [summaryErrorId, setSummaryErrorId] = useState<string | null>(null);
+  const [linkReport, setLinkReport] = useState<Report | null>(null);
+  const [historyReport, setHistoryReport] = useState<Report | null>(null);
   const [retryingSummaryId, setRetryingSummaryId] = useState<string | null>(null);
   const [summaryRetryError, setSummaryRetryError] = useState<string | null>(null);
   const summaryReport = summaryErrorId
@@ -494,6 +498,22 @@ function ReportsPageContent() {
                               </button>
                             </>
                           )}
+                          {report.teacher_id === null && report.teacher_name && !report.feedback_only && (
+                            <button
+                              onClick={() => setLinkReport(report)}
+                              className="cursor-pointer flex items-center justify-center h-8 sm:h-9 px-2 sm:px-3 rounded-md border border-[#EFF0F2] bg-[#F6F6F6] font-inter font-medium text-[11px] sm:text-[12px] text-[#030711] hover:opacity-80 transition-opacity whitespace-nowrap"
+                            >
+                              Link teacher
+                            </button>
+                          )}
+                          {report.has_teacher_link_history && (
+                            <button
+                              onClick={() => setHistoryReport(report)}
+                              className="cursor-pointer flex items-center justify-center h-8 sm:h-9 px-2 sm:px-3 rounded-md border border-[#EFF0F2] bg-white font-inter font-medium text-[11px] sm:text-[12px] text-[#030711] hover:opacity-80 transition-opacity whitespace-nowrap"
+                            >
+                              Teacher link
+                            </button>
+                          )}
                           {hasSummaryFailure(report) && (
                             <button
                               onClick={() => { setSummaryRetryError(null); setSummaryErrorId(String(report.id)); }}
@@ -535,6 +555,34 @@ function ReportsPageContent() {
           lastError={summaryRetryError}
           onRetry={handleRetrySummaries}
           onClose={() => setSummaryErrorId(null)}
+        />
+      )}
+
+      {linkReport && (
+        <LinkTeacherModal
+          report={linkReport}
+          onClose={() => setLinkReport(null)}
+          onLinked={(teacherId, message) => {
+            const id = String(linkReport.id);
+            setPaginated((prev) =>
+              prev.map((r) => (String(r.id) === id ? { ...r, teacher_id: teacherId, has_teacher_link_history: true } : r))
+            );
+            setLinkReport(null);
+            toast.success(message);
+          }}
+        />
+      )}
+
+      {historyReport && (
+        <TeacherLinkHistoryModal
+          report={historyReport}
+          onClose={() => setHistoryReport(null)}
+          onCorrected={(teacherId, message) => {
+            const id = String(historyReport.id);
+            setPaginated((prev) => prev.map((r) => (String(r.id) === id ? { ...r, teacher_id: teacherId } : r)));
+            setHistoryReport(null);
+            toast.success(message);
+          }}
         />
       )}
 

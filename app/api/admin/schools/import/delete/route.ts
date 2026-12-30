@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { authOptions } from "@/lib/auth";
 
 import { supabase } from "@/lib/supabase";
+import { describeBlockedDelete } from "@/lib/schoolDeleteBlockers";
 
 export async function POST(req: Request) {
   try {
@@ -44,6 +45,24 @@ export async function POST(req: Request) {
       .from("schools")
       .delete()
       .eq("import_batch_id", batchId);
+
+    // 23503: something still points at one of them.
+    if (deleteError?.code === "23503") {
+      // The list above is capped by the API's row limit, so read the whole batch.
+      const ids: number[] = [];
+      for (let from = 0; ; from += 1000) {
+        const { data, error } = await supabase
+          .from("schools")
+          .select("id")
+          .eq("import_batch_id", batchId)
+          .order("id")
+          .range(from, from + 999);
+        if (error || !data?.length) break;
+        ids.push(...data.map((s) => s.id));
+        if (data.length < 1000) break;
+      }
+      return NextResponse.json(await describeBlockedDelete(supabase, ids), { status: 409 });
+    }
 
     if (deleteError) {
       return NextResponse.json(

@@ -119,7 +119,7 @@ test("school details: the reports fetch is cancellable and a cancelled request n
   const src = schoolSrc();
   const i = src.indexOf("const response = await fetch(\n          `/api/schools/${schoolId}?page=");
   assert.ok(i > 0, "reports fetch present");
-  const effect = src.slice(src.lastIndexOf("useEffect(() => {", i), src.indexOf("}, [schoolId, currentPage]);", i));
+  const effect = src.slice(src.lastIndexOf("useEffect(() => {", i), src.indexOf("}, [schoolId, currentPage, year]);", i));
   assert.match(effect, /const controller = new AbortController\(\);/);
   assert.match(effect, /limit=\$\{REPORTS_PER_PAGE\}`,\s*\{ signal: controller\.signal \}/);
   assert.match(effect, /catch \(err\) \{\s*if \(controller\.signal\.aborted\) return;/);
@@ -129,7 +129,7 @@ test("school details: the reports fetch is cancellable and a cancelled request n
 
 test("school details: same request, same dependencies, same first-load behaviour", () => {
   const src = schoolSrc();
-  assert.match(src, /\}, \[schoolId, currentPage\]\);/);
+  assert.match(src, /\}, \[schoolId, currentPage, year\]\);/);
   assert.match(src, /if\(isFirstLoad\)\{\s*setLoading\(true\);\s*\}/);
   assert.match(src, /const REPORTS_PER_PAGE = /);
   // Page changes still just set the page; the response is not re-keyed or reordered.

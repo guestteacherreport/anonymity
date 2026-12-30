@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
 import { getCurrentSession, hasSchoolReportAccess } from "@/lib/schoolAccess";
 import { parseLimitParam, parsePageParam, totalPastLastPage } from "@/lib/pagination";
+import { resolveYearView } from "@/lib/schoolYearView";
 
 export async function GET(
   req: NextRequest,
@@ -44,6 +45,15 @@ export async function GET(
     const offset = (page - 1) * limit;
     const now = new Date().toISOString();
 
+    // Same year as the profile figures (lib/schoolYearView.ts).
+    const view = await resolveYearView(supabase, req.nextUrl.searchParams.get("year"), role);
+    if (!view.ok) {
+      return NextResponse.json(
+        { success: false, message: "Failed to fetch reports" },
+        { status: 500 }
+      );
+    }
+
     // =========================
     // BASE QUERY
     // =========================
@@ -61,7 +71,8 @@ export async function GET(
       .not("published_at", "is", null)
       .eq("rating_version", 2)
       .eq("school_id", id);
-      
+    if (view.year) reportsQuery = reportsQuery.eq("school_year_id", view.year.id);
+
     // =========================
     // SENTIMENT FILTER
     // =========================

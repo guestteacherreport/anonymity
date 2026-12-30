@@ -308,7 +308,11 @@ function BrowseSchoolContent() {
 
   const selectedYear = state.year ? new Date(Number(state.year.slice(0, 4)), 0, 1) : null;
   const schoolYear = state.year || "Select School Year";
-  const hasFilters = !!(state.q || state.location || state.year || state.grades.length || state.ratings.length);
+  // Once school years are set up: admins and guest teachers choose a year,
+  // visitors see the current one.
+  const yearLabel = list.currentYearLabel;
+  const canChooseYear = list.yearChoices.length > 0;
+  const hasFilters = !!(state.q || state.location || ((!yearLabel || canChooseYear) && state.year) || state.grades.length || state.ratings.length);
   // Skeleton on the first load and whenever there is nothing to dim yet.
   const loading = initialLoading || (refreshing && fetchedSchools.length === 0);
   const pageLoading = refreshing && !initialLoading;
@@ -420,19 +424,45 @@ function BrowseSchoolContent() {
                     School Year
                   </span>
 
-                  <DatePicker
-                    selected={selectedYear}
-                    onChange={(date: Date | null) => {
-                      list.update({
-                        year: date ? `${date.getFullYear()}-${date.getFullYear() + 1}` : "",
-                        page: 1,
-                      });
-                    }}
-                    showYearPicker
-                    dateFormat="yyyy"
-                    value={schoolYear}
-                    customInput={<YearInput />}
-                  />
+                  {yearLabel && canChooseYear ? (
+                    <div className="relative">
+                      <select
+                        aria-label="School Year"
+                        value={state.year || yearLabel}
+                        disabled={refreshing}
+                        onChange={(e) =>
+                          list.update({ year: e.target.value === yearLabel ? "" : e.target.value, page: 1 })
+                        }
+                        className="w-full appearance-none rounded-lg bg-[#F3F4F5] pl-3 pr-9 py-3 font-[Inter] text-xs text-[#121212] outline-none cursor-pointer disabled:cursor-wait disabled:opacity-60"
+                      >
+                        {list.yearChoices.map((y) => (
+                          <option key={y.label} value={y.label}>
+                            {y.label}
+                            {y.is_current ? " (current)" : ""}
+                          </option>
+                        ))}
+                      </select>
+                      <svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="#121212" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2">
+                        <path d="M2 4l4 4 4-4" />
+                      </svg>
+                    </div>
+                  ) : yearLabel ? (
+                    <p className="font-[Inter] text-xs text-[#6B7280]">{yearLabel} (current year)</p>
+                  ) : (
+                    <DatePicker
+                      selected={selectedYear}
+                      onChange={(date: Date | null) => {
+                        list.update({
+                          year: date ? `${date.getFullYear()}-${date.getFullYear() + 1}` : "",
+                          page: 1,
+                        });
+                      }}
+                      showYearPicker
+                      dateFormat="yyyy"
+                      value={schoolYear}
+                      customInput={<YearInput />}
+                    />
+                  )}
 
                 </div>
 

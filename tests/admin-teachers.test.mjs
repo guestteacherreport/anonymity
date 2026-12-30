@@ -101,7 +101,7 @@ test("every Admin Teachers handler enforces requireAdmin before touching data", 
 test("list query: one RPC, no PostgREST search path, no row cap, no truncation banner", () => {
   const src = read("lib/adminTeachers.ts");
   assert.equal(TEACHER_SEARCH_RPC, "admin_search_teachers");
-  assert.match(src, /\.rpc\(TEACHER_SEARCH_RPC/);
+  assert.match(src, /\.rpc\(currentYear \? TEACHER_YEAR_SEARCH_RPC : TEACHER_SEARCH_RPC,/);
   for (const gone of [".or(", "SCHOOL_MATCH_LIMIT", "RANGE_NOT_SATISFIABLE", "TEACHER_LIST_SELECT", "schools!inner"]) {
     assert.ok(!src.includes(gone), gone);
   }

@@ -26,6 +26,9 @@ export const SCHOOL_LOOKUP_MIN_CHARS = 2;
 // The list is served by the admin_search_teachers database function
 // (supabase/manual-sql/20261211000000_admin_search_teachers_rpc.sql).
 export const TEACHER_SEARCH_RPC = "admin_search_teachers";
+// The same list with risk, rating and report count of the current school year
+// (school-year migration).
+export const TEACHER_YEAR_SEARCH_RPC = "admin_search_teachers_current_year";
 
 // ── Search text ─────────────────────────────────────────────────────────────
 
@@ -290,14 +293,14 @@ async function keepOnlyV2Risk(db: Db, teachers: TeacherRow[]): Promise<TeacherRo
 // pagination.page is the page actually returned: it differs from the requested
 // page when that page no longer exists, and the client moves its URL to it
 // (lib/pagination.ts pageSyncTarget).
-export async function listTeachers(db: Db, s: TeacherListQuery): Promise<ServiceResult> {
+export async function listTeachers(db: Db, s: TeacherListQuery, currentYear = false): Promise<ServiceResult> {
   const term = normalizeSearchTerm(s.q);
   // Never fall through to an unfiltered list for a term we can't search for.
   const problem = listSearchProblem(term);
   if (problem) return fail(400, problem);
   if (!db.rpc) return serverError("fetch teachers");
 
-  const { data, error } = await db.rpc(TEACHER_SEARCH_RPC, {
+  const { data, error } = await db.rpc(currentYear ? TEACHER_YEAR_SEARCH_RPC : TEACHER_SEARCH_RPC, {
     p_q: term || null,
     p_state: s.state === "All" ? null : s.state,
     p_status: s.status === "All" ? null : s.status === "Active" ? 1 : 0,
@@ -315,7 +318,9 @@ export async function listTeachers(db: Db, s: TeacherListQuery): Promise<Service
     console.error("Admin teachers list: unexpected admin_search_teachers payload");
     return serverError("fetch teachers");
   }
-  const teachers = await keepOnlyV2Risk(db, parsed.teachers);
+  // The current-year function already returns that year's rating and risk, and
+  // filters on them.
+  const teachers = currentYear ? parsed.teachers : await keepOnlyV2Risk(db, parsed.teachers);
   return { status: 200, body: { success: true, teachers, pagination: parsed.pagination } };
 }
 type SchoolRow = { id: number; city: string | null; state: string | null; zipcode: string | null };
@@ -482,10 +487,23 @@ export async function updateTeacher(
       console.error("Admin teacher reassignment history check error:", history.error);
       return serverError("update teacher");
     }
-    // Reports and calendar events keep their own school_id, and report access
-    // follows the teacher's current school, so moving a teacher who has history
-    // would split it from the school it was written for. No transfer is done.
-    if (history.has) return fail(409, REASSIGN_BLOCKED_MESSAGE);
+    // Once school years are set up a transfer is allowed: the database records
+    // both schools for the year, earlier years are not touched, and reports keep
+    // their own school_id (access is checked per report). Before that there is
+    // nowhere to record the old school, so a teacher with history stays.
+    if (history.has) {
+      const { data: currentYear, error: yearError } = await db
+        .from("school_years")
+        .select("id")
+        .eq("is_current", true)
+        .maybeSingle();
+      // 42P01 / PGRST205: the school-year tables are not installed.
+      if (yearError && yearError.code !== "42P01" && yearError.code !== "PGRST205") {
+        console.error("Admin teacher reassignment year check error:", yearError);
+        return serverError("update teacher");
+      }
+      if (!currentYear?.id) return fail(409, REASSIGN_BLOCKED_MESSAGE);
+    }
   }
   if (lookup) {
     if (lookup.failed) {

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
-import { getCurrentSession, hasSchoolReportAccess } from "@/lib/schoolAccess";
+import { getCurrentSession, getDeniedSchoolIds } from "@/lib/schoolAccess";
+import { resolveYearView } from "@/lib/schoolYearView";
 import { parseLimitParam, parsePageParam, totalPastLastPage } from "@/lib/pagination";
 
 export async function GET(
@@ -13,8 +14,8 @@ export async function GET(
     // =========================
     // ACCESS CONTROL
     // =========================
-    // Teacher reports are a subset of their school's reports, so access is
-    // governed by the same school-level grant used on the school detail page.
+    // A report belongs to the school it was written for, so access is decided
+    // by reports.school_id - never by where the teacher works now.
     const { data: teacher, error: teacherError } = await supabase
       .from("teachers")
       .select("school_id")
@@ -32,10 +33,8 @@ export async function GET(
     const role = session?.user?.role;
     const userId = session?.user?.id;
 
-    const allowed = await hasSchoolReportAccess(role, userId, String(teacher.school_id));
-
-    if (!allowed) {
-      return NextResponse.json(
+    const accessRequired = () =>
+      NextResponse.json(
         {
           success: false,
           code: "ACCESS_REQUIRED",
@@ -45,6 +44,33 @@ export async function GET(
         },
         { status: 403 }
       );
+
+    // Admins read everything; guest teachers all schools except denied ones.
+    let denied: number[] = [];
+    if (role !== "admin") {
+      if (role !== "guest_teacher" || !userId) return accessRequired();
+      const ids = await getDeniedSchoolIds(userId);
+      if (ids === null) {
+        return NextResponse.json({ success: false, message: "Failed to fetch reports" }, { status: 500 });
+      }
+      denied = ids;
+    }
+    const deniedList = `(${denied.join(",")})`;
+
+    // Denied at the teacher's school and nothing readable from elsewhere: the
+    // same "request access" answer as before.
+    if (denied.includes(Number(teacher.school_id))) {
+      const { count: readable } = await supabase
+        .from("reports")
+        .select("id", { count: "exact" })
+        .eq("teacher_id", id)
+        .eq("status", 2)
+        .eq("feedback_only", false)
+        .not("published_at", "is", null)
+        .eq("rating_version", 2)
+        .not("school_id", "in", deniedList)
+        .limit(0);
+      if (!readable) return accessRequired();
     }
 
     const page = parsePageParam(req.nextUrl.searchParams.get("page"));
@@ -54,6 +80,12 @@ export async function GET(
       req.nextUrl.searchParams.get("status") || "All";
 
     const offset = (page - 1) * limit;
+
+    // Same year as the profile figures (lib/schoolYearView.ts).
+    const view = await resolveYearView(supabase, req.nextUrl.searchParams.get("year"), role);
+    if (!view.ok) {
+      return NextResponse.json({ success: false, message: "Failed to fetch reports" }, { status: 500 });
+    }
 
     // Explicit column list (rather than "*") so internal-only fields like
     // user_id never ride along in this guest-teacher-facing response, even
@@ -70,6 +102,12 @@ export async function GET(
       .eq("rating_version", 2)
 
       .eq("teacher_id", id);
+    if (view.year) reportsQuery = reportsQuery.eq("school_year_id", view.year.id);
+
+    if (denied.length > 0) {
+      // .filter() rather than .not(): the latter overflows the builder types.
+      reportsQuery = reportsQuery.filter("school_id", "not.in", deniedList);
+    }
 
     if (
       status === "Positive"

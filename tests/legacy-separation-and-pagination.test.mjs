@@ -192,6 +192,7 @@ test("browse lists: default 10, invalid values safe, cap 100, past-the-end page 
     const { GET } = await import(`../${file}`);
     const rows = Array.from({ length: 12 }, (_, i) => ({ id: i + 1 }));
     const answer = (q) => {
+      if (q.table === "school_years") return { data: null, error: null }; // not set up
       const [from, to] = rangeOf(q);
       return from >= rows.length ? { data: null, count: null, error: { code: "PGRST103" } } : { data: rows.slice(from, to + 1), count: rows.length, error: null };
     };

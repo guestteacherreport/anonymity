@@ -68,8 +68,12 @@ export type SummaryOutcome =
 const failed = (reason: string): SummaryOutcome => ({ status: "failed", reason });
 const dbReason = (what: string, error: { message?: string }) => `${what}: ${error.message ?? "database error"}`;
 
-async function summariseSchool(schoolId: number): Promise<SummaryOutcome> {
-  const { data: recentReports, error: reportsError } = await supabase
+// Without yearId: the lifetime summary on the school / teacher row. With it: the
+// summary of that one school year, built only from that year's reports and kept
+// on the year's statistics row. Both use the same eligibility as the public
+// counts and ratings: published, approved, new-format, not feedback-only.
+async function summariseSchool(schoolId: number, yearId?: number): Promise<SummaryOutcome> {
+  let reportsQuery = supabase
     .from("reports")
     .select(
       "feedback, school_comment, rating_version, rating_staff_friendliness, rating_school_cleanliness, rating_support_level, rating_school_leadership, rating_welcoming_school_environment"
@@ -78,6 +82,9 @@ async function summariseSchool(schoolId: number): Promise<SummaryOutcome> {
     .eq("status", 2)
     .not("published_at", "is", null)
     .eq("feedback_only", false)
+    .eq("rating_version", 2);
+  if (yearId) reportsQuery = reportsQuery.eq("school_year_id", yearId);
+  const { data: recentReports, error: reportsError } = await reportsQuery
     .order("created_at", { ascending: false })
     .limit(SUMMARY_REPORT_LIMIT);
   if (reportsError) return failed(dbReason("could not read the school's reports", reportsError));
@@ -93,7 +100,9 @@ async function summariseSchool(schoolId: number): Promise<SummaryOutcome> {
       .join("\n\n") || "";
   if (!feedbackText) return { status: "skipped", reason: "no published feedback to summarise" };
 
-  const { data: school, error: schoolError } = await supabase.from("schools").select("ai_summary").eq("id", schoolId).maybeSingle();
+  const { data: school, error: schoolError } = yearId
+    ? await supabase.from("school_year_stats").select("ai_summary").eq("school_id", schoolId).eq("school_year_id", yearId).maybeSingle()
+    : await supabase.from("schools").select("ai_summary").eq("id", schoolId).maybeSingle();
   if (schoolError) return failed(dbReason("could not read the school", schoolError));
 
   const response = await openai.responses.create({
@@ -136,11 +145,9 @@ ${school?.ai_summary || "No existing feedback"}
   const summary = typeof parsed === "string" && parsed.trim() ? parsed : null;
   if (!summary) return failed("the AI returned no usable summary (missing, empty or not text)");
 
-  const { data: updated, error: writeError } = await supabase
-    .from("schools")
-    .update({ ai_summary: summary })
-    .eq("id", schoolId)
-    .select("id");
+  const { data: updated, error: writeError } = yearId
+    ? await supabase.from("school_year_stats").update({ ai_summary: summary }).eq("school_id", schoolId).eq("school_year_id", yearId).select("school_id")
+    : await supabase.from("schools").update({ ai_summary: summary }).eq("id", schoolId).select("id");
   if (writeError) return failed(dbReason("could not save the school summary", writeError));
   // Written only if exactly the intended row was updated.
   if (!Array.isArray(updated) || updated.length !== 1) {
@@ -149,8 +156,29 @@ ${school?.ai_summary || "No existing feedback"}
   return { status: "written" };
 }
 
-async function summariseTeacher(teacherId: number, totalReports: number): Promise<SummaryOutcome> {
-  const { data: recentReports, error: reportsError } = await supabase
+// The newest admin correction that took a review away from this teacher (0 =
+// none; null = corrections are not installed). Read before the reviews, so a
+// summary written from reviews that have since been removed is never saved.
+async function correctionMark(teacherId: number): Promise<{ mark: number | null } | { error: string }> {
+  const { data, error } = await supabase
+    .from("report_teacher_link_events")
+    .select("id")
+    .eq("previous_teacher_id", teacherId)
+    .order("id", { ascending: false })
+    .limit(1);
+  if (error) {
+    if (error.code === "42P01" || error.code === "PGRST205") return { mark: null };
+    return { error: dbReason("could not check the teacher's link corrections", error) };
+  }
+  return { mark: Number(data?.[0]?.id ?? 0) };
+}
+
+// Across every school the teacher has linked reviews at.
+async function summariseTeacher(teacherId: number, totalReports: number, yearId?: number): Promise<SummaryOutcome> {
+  const correction = await correctionMark(teacherId);
+  if ("error" in correction) return failed(correction.error);
+
+  let reportsQuery = supabase
     .from("reports")
     .select(
       "feedback, teacher_comment, rating_version, rating_classroom_behavior, rating_lesson_preparedness, rating_classroom_management, rating_classroom_tidiness, rating_student_engagement"
@@ -159,6 +187,9 @@ async function summariseTeacher(teacherId: number, totalReports: number): Promis
     .eq("status", 2)
     .not("published_at", "is", null)
     .eq("feedback_only", false)
+    .eq("rating_version", 2);
+  if (yearId) reportsQuery = reportsQuery.eq("school_year_id", yearId);
+  const { data: recentReports, error: reportsError } = await reportsQuery
     .order("created_at", { ascending: false })
     .limit(SUMMARY_REPORT_LIMIT);
   if (reportsError) return failed(dbReason("could not read the teacher's reports", reportsError));
@@ -174,11 +205,10 @@ async function summariseTeacher(teacherId: number, totalReports: number): Promis
       .join("\n\n") || "";
   if (!feedbackText.trim()) return { status: "skipped", reason: "no published feedback to summarise" };
 
-  const { data: teacher, error: teacherError } = await supabase
-    .from("teachers")
-    .select("ai_summary, high_risk_reports, rating_avg, risk, rating_review_count")
-    .eq("id", teacherId)
-    .maybeSingle();
+  const teacherColumns = "ai_summary, high_risk_reports, rating_avg, risk, rating_review_count";
+  const { data: teacher, error: teacherError } = yearId
+    ? await supabase.from("teacher_year_stats").select(teacherColumns).eq("teacher_id", teacherId).eq("school_year_id", yearId).maybeSingle()
+    : await supabase.from("teachers").select(teacherColumns).eq("id", teacherId).maybeSingle();
   if (teacherError) return failed(dbReason("could not read the teacher", teacherError));
 
   const aggregate = teacherAggregateContext(teacher);
@@ -238,11 +268,23 @@ Return JSON only:
   const summary = typeof parsed === "string" && parsed.trim() ? parsed : null;
   if (!summary) return failed("the AI returned no usable summary (missing, empty or not text)");
 
-  const { data: updated, error: writeError } = await supabase
-    .from("teachers")
-    .update({ ai_summary: summary })
-    .eq("id", teacherId)
-    .select("id");
+  if (correction.mark !== null) {
+    // Checked and saved in one transaction by the database.
+    const { data: rows, error: saveError } = await supabase.rpc("save_teacher_summary", {
+      p_teacher_id: teacherId,
+      p_year_id: yearId ?? null,
+      p_summary: summary,
+      p_seen_correction: correction.mark,
+    });
+    if (saveError) return failed(dbReason("could not save the teacher summary", saveError));
+    if (rows === -1) return { status: "skipped", reason: "a review was removed from this teacher while the summary was being written" };
+    if (rows !== 1) return failed(`the teacher summary was not saved: ${rows} rows updated, expected 1`);
+    return { status: "written" };
+  }
+
+  const { data: updated, error: writeError } = yearId
+    ? await supabase.from("teacher_year_stats").update({ ai_summary: summary }).eq("teacher_id", teacherId).eq("school_year_id", yearId).select("teacher_id")
+    : await supabase.from("teachers").update({ ai_summary: summary }).eq("id", teacherId).select("id");
   if (writeError) return failed(dbReason("could not save the teacher summary", writeError));
   // Written only if exactly the intended row was updated.
   if (!Array.isArray(updated) || updated.length !== 1) {
@@ -299,4 +341,51 @@ export async function generateRatingSummaries(input: {
     summariseTeacher(input.teacherId as number, input.teacherTotalReports as number)
   );
   return { school, teacher };
+}
+
+// The per-year summaries for one counted report, on the same refresh schedule
+// but against that year's total. Does nothing until school years are set up
+// (the report has no year, or the column does not exist yet). Best-effort and
+// log-only: the retry button covers the lifetime summaries, not these.
+export async function generateYearSummaries(
+  reportId: number,
+  parts: { school: boolean; teacher: boolean } = { school: true, teacher: true }
+): Promise<void> {
+  try {
+    const { data: report } = await supabase
+      .from("reports")
+      .select("school_id, teacher_id, school_year_id")
+      .eq("id", reportId)
+      .maybeSingle();
+    const yearId = report?.school_year_id;
+    if (!yearId) return;
+
+    const targets = [
+      { part: "school", id: parts.school ? report.school_id : null, table: "school_year_stats", column: "school_id" },
+      { part: "teacher", id: parts.teacher ? report.teacher_id : null, table: "teacher_year_stats", column: "teacher_id" },
+    ] as const;
+    for (const target of targets) {
+      if (!target.id) continue;
+      try {
+        const { data: stats } = await supabase
+          .from(target.table)
+          .select("total_reports")
+          .eq(target.column, target.id)
+          .eq("school_year_id", yearId)
+          .maybeSingle();
+        if (!dueForSummary(stats?.total_reports)) continue;
+        const outcome =
+          target.part === "school"
+            ? await summariseSchool(target.id, yearId)
+            : await summariseTeacher(target.id, Number(stats?.total_reports), yearId);
+        if (outcome.status === "failed") {
+          console.error(`[AI_SUMMARY_FAILED] report=${reportId} year=${yearId} part=${target.part} reason=${outcome.reason}`);
+        }
+      } catch (error) {
+        console.error(`[AI_SUMMARY_FAILED] report=${reportId} year=${yearId} part=${target.part} reason=${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+  } catch (error) {
+    console.error(`[AI_SUMMARY_FAILED] report=${reportId} year summaries: ${error instanceof Error ? error.message : String(error)}`);
+  }
 }

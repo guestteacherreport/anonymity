@@ -55,6 +55,10 @@ export function useBrowseList<T = unknown>({ kind, endpoint, resultKey, searchPa
   const [items, setItems] = useState<T[]>([]);
   const [totalPages, setTotalPages] = useState(0);
   const [total, setTotal] = useState(0);
+  // Sent by the schools list once school years are set up; null before.
+  const [currentYearLabel, setCurrentYearLabel] = useState<string | null>(null);
+  // Years the visitor may choose from; empty for visitors.
+  const [yearChoices, setYearChoices] = useState<{ label: string; is_current: boolean }[]>([]);
   const [initialLoading, setInitialLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -173,6 +177,8 @@ export function useBrowseList<T = unknown>({ kind, endpoint, resultKey, searchPa
           return;
         }
         setItems(result?.[resultKey] || []);
+        setCurrentYearLabel(result?.school_year ?? null);
+        setYearChoices(result?.school_years ?? []);
         setTotalPages(pages);
         setTotal(result?.pagination?.total || 0);
       } catch (err) {
@@ -226,6 +232,8 @@ export function useBrowseList<T = unknown>({ kind, endpoint, resultKey, searchPa
     items,
     total,
     totalPages,
+    currentYearLabel,
+    yearChoices,
     initialLoading,
     refreshing,
     searchInput,

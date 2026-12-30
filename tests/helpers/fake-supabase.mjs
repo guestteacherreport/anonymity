@@ -12,6 +12,12 @@ export const supabase = {
       get(_t, prop) {
         if (prop === "then") {
           return (resolve, reject) => {
+            // By default the fake is a database without the teacher-link audit
+            // table (school-year migration not applied). Set
+            // globalThis.__t.correctionsInstalled to answer it like any other.
+            if (table === "report_teacher_link_events" && !globalThis.__t.correctionsInstalled) {
+              return Promise.resolve({ data: null, error: { code: "PGRST205", message: "no such table" } }).then(resolve, reject);
+            }
             globalThis.__t.log.push(query);
             return Promise.resolve(globalThis.__t.answer(query)).then(resolve, reject);
           };

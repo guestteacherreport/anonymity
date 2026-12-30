@@ -8,6 +8,8 @@ import { SchoolDetailSkeleton, TeacherTableSkeleton } from "@/app/components/Adm
 import { ChevronLeftIcon, ChevronRightIcon } from "@/lib/icons";
 import { appendReturnParam, rosterHrefFromReturnParam } from "@/lib/pagination";
 import { aggregateRatingValue, aggregateReviewCountText, formatAggregateRating, hasNewRatings } from "@/lib/reviewQuestions";
+import YearSelect, { type SchoolYearOption } from "@/app/components/YearSelect";
+import YearRoster from "./YearRoster";
 
 // ─── Icon Components ──────────────────────────────────────────────────────────
 
@@ -251,6 +253,11 @@ function SchoolDetailPageContent() {
   const [isFirstLoad, setIsFirstLoad] = useState(true);
 
   const REPORTS_PER_PAGE = 5;
+  // "" until the admin picks one: the server then chooses the current year.
+  const [year, setYear] = useState("");
+  const [switchingYear, setSwitchingYear] = useState(false);
+  const [shownYear, setShownYear] = useState("all");
+  const [schoolYears, setSchoolYears] = useState<SchoolYearOption[]>([]);
 
   function StarRating({ count = 0 }: { count?: number }) {
     const STAR_SIZE = 20; // increase size
@@ -318,7 +325,7 @@ function SchoolDetailPageContent() {
         
         
         const response = await fetch(
-          `/api/schools/${schoolId}?page=${currentPage}&limit=${REPORTS_PER_PAGE}`,
+          `/api/schools/${schoolId}?page=${currentPage}${year ? `&year=${year}` : ""}&limit=${REPORTS_PER_PAGE}`,
           { signal: controller.signal }
         );
 
@@ -333,6 +340,8 @@ function SchoolDetailPageContent() {
         }
 
         setSchoolData(data.school);
+        setSchoolYears(data.school_years || []);
+        setShownYear(data.selected_year || "all");
 
         // Transform reports to match SchoolReport type
         const transformedReports: SchoolReport[] = data.reports.map((report: any) => ({
@@ -364,6 +373,7 @@ function SchoolDetailPageContent() {
       } finally {
         // A cancelled request leaves the loading state to the request that
         // replaced it.
+        if (!controller.signal.aborted) setSwitchingYear(false);
         if (!controller.signal.aborted) {
           setLoading(false);
           setIsFirstLoad(false);
@@ -375,7 +385,11 @@ function SchoolDetailPageContent() {
       fetchData();
     }
     return () => controller.abort();
-  }, [schoolId, currentPage]);
+  }, [schoolId, currentPage, year]);
+
+  // The year shown, and whether it is one other than the current year.
+  const selectedYear = year || shownYear;
+  const otherYear = schoolYears.find((y) => String(y.start_year) === selectedYear && !y.is_current);
 
   if (loading) {
     return <SchoolDetailSkeleton />;
@@ -395,6 +409,20 @@ function SchoolDetailPageContent() {
           <EditIcon />
           <span className="font-inter font-semibold text-[#333]">Edit</span>
         </Link>
+      </div>
+
+      <div className="flex justify-end mb-3 empty:hidden">
+        <YearSelect
+          years={schoolYears}
+          selected={selectedYear}
+          loading={switchingYear}
+          canViewPast
+          onChange={(value) => {
+            setYear(value);
+            setSwitchingYear(true);
+            setCurrentPage(1);
+          }}
+        />
       </div>
 
       {/* School info card */}
@@ -465,7 +493,10 @@ function SchoolDetailPageContent() {
                   <span className="font-inter font-normal text-md text-[#9CA3AF] leading-[16.5px]">
                     {aggregateReviewCountText(schoolData)}
                   </span>
-                  <span className="font-inter font-normal text-md text-[#9CA3AF] leading-[16.5px]">{schoolData.school_year}</span>
+                  <span className="font-inter font-normal text-md text-[#9CA3AF] leading-[16.5px]">
+                    {/* Once school years are set up, the shown year replaces the old per-school field. */}
+                    {schoolYears.length === 0 ? schoolData.school_year : schoolYears.find((y) => String(y.start_year) === selectedYear)?.label ?? "All years"}
+                  </span>
                 </div>
               </div>
             </div>
@@ -659,7 +690,12 @@ function SchoolDetailPageContent() {
 
       {/* Teachers Tab */}
       {activeTab === "Teachers" && (
-        <TeachersTab schoolId={schoolId} listState={teacherList} onListStateChange={updateTeacherList} />
+        otherYear ? (
+          // Another year: who was here then. The current roster is not shown.
+          <YearRoster key={otherYear.start_year} schoolId={schoolId} year={otherYear} />
+        ) : (
+          <TeachersTab schoolId={schoolId} listState={teacherList} onListStateChange={updateTeacherList} />
+        )
       )}
     </main>
   );

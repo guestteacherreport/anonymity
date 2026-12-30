@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
 import { requireAdmin } from "@/lib/apiAuth";
 import { parseLimitParam, parsePageParam, totalPastLastPage } from "@/lib/pagination";
+import { resolveYearView, yearFields } from "@/lib/schoolYearView";
 
 export async function GET(
   req: NextRequest,
@@ -35,6 +36,32 @@ export async function GET(
       );
     }
 
+    // Set up: one school year's figures and reports (current unless ?year= says
+    // otherwise; "all" = the lifetime figures).
+    const view = await resolveYearView(supabase, req.nextUrl.searchParams.get("year"), "admin");
+    if (!view.ok) {
+      return NextResponse.json({ success: false, message: "Failed to fetch school details" }, { status: 500 });
+    }
+    if (view.year) {
+      const { data: stats, error: statsError } = await supabase
+        .from("school_year_stats")
+        .select("rating_avg, rating_review_count, calculated_risk, school_yes, school_no, school_maybe, teacher_yes, teacher_no, teacher_maybe")
+        .eq("school_id", id)
+        .eq("school_year_id", view.year.id)
+        .maybeSingle();
+      if (statsError) {
+        return NextResponse.json({ success: false, message: "Failed to fetch school details" }, { status: 500 });
+      }
+      Object.assign(school, {
+        rating_avg: null,
+        rating_review_count: 0,
+        calculated_risk: null,
+        school_yes: 0, school_no: 0, school_maybe: 0,
+        teacher_yes: 0, teacher_no: 0, teacher_maybe: 0,
+        ...stats,
+      });
+    }
+
     // =========================
     // 2. MONTHLY COUNTS (published version-2 reports only)
     // =========================
@@ -43,8 +70,8 @@ export async function GET(
     const nowDate = new Date();
     const monthStart = new Date(Date.UTC(nowDate.getUTCFullYear(), nowDate.getUTCMonth(), 1));
     const lastMonthStart = new Date(Date.UTC(nowDate.getUTCFullYear(), nowDate.getUTCMonth() - 1, 1));
-    const publishedV2 = () =>
-      supabase
+    const publishedV2 = () => {
+      const query = supabase
         .from("reports")
         .select("id", { count: "exact" })
         .eq("school_id", id)
@@ -52,6 +79,8 @@ export async function GET(
         .eq("feedback_only", false)
         .not("published_at", "is", null)
         .eq("rating_version", 2);
+      return view.year ? query.eq("school_year_id", view.year.id) : query;
+    };
 
     const [thisMonthCount, lastMonthCount] = await Promise.all([
       publishedV2().gte("published_at", monthStart.toISOString()).limit(0),
@@ -81,7 +110,7 @@ export async function GET(
     // 4. REPORTS (PAGINATION ONLY)
     // =========================
     const now = new Date().toISOString();
-    const reportsQuery = supabase
+    let reportsQuery = supabase
       .from("reports")
       .select("*", { count: "exact" })
       .eq("school_id", id)
@@ -89,6 +118,7 @@ export async function GET(
       .eq("feedback_only", false)
       .not("published_at", "is", null)
       .eq("rating_version", 2);
+    if (view.year) reportsQuery = reportsQuery.eq("school_year_id", view.year.id);
     const { data: reportsData, count: totalReports0, error: reportsError } =
       await reportsQuery
         .order("created_at", { ascending: false })
@@ -119,6 +149,7 @@ export async function GET(
     // =========================
     return NextResponse.json({
       success: true,
+      ...yearFields(view),
 
       school: {
         ...school,

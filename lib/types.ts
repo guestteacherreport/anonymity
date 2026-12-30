@@ -27,6 +27,9 @@ export interface Report {
   school_name: string;
   grade_level: string;
   teacher_name: string;
+  // null: the typed name is not linked to a teacher record.
+  teacher_id?: number | null;
+  has_teacher_link_history?: boolean;
   post_as: number;
   created_at: string;
   date_of_assignment?: string | null;

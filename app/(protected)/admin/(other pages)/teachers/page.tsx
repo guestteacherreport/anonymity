@@ -381,8 +381,7 @@ function TeacherFormPanel({
           {errors.school && <p role="alert" className="font-inter text-xs text-[#E02C2C] -mt-2">{errors.school}</p>}
           {mode === "edit" && school && school.id !== originalSchoolId && (
             <p className="font-inter text-xs text-[#6F6C70]">
-              Moving this teacher also updates their city, state and zipcode to the new school&apos;s (pre-filled below; you can edit them). A teacher with reports or calendar events can&apos;t be moved; set them to Inactive and add them at the new
-              school instead.
+              Moving this teacher also updates their city, state and zipcode to the new school&apos;s (pre-filled below; you can edit them). Before school years are set up, a teacher with reports or calendar events can&apos;t be moved. After set-up a change here is recorded as a transfer; if the school was entered by mistake, use &quot;Correct a wrong school&quot; on the teacher&apos;s page instead.
             </p>
           )}
 
@@ -513,6 +512,8 @@ function TeachersPageContent() {
 
   const [searchInput, setSearchInput] = useState(search);
   const [teachers, setTeachers] = useState<TeacherRow[]>([]);
+  // Set once school years are set up: rating, risk and reports are that year's.
+  const [schoolYear, setSchoolYear] = useState<string | null>(null);
   const [total, setTotal] = useState(0);
   const [initialLoading, setInitialLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -589,6 +590,7 @@ function TeachersPageContent() {
           return;
         }
         setTeachers(data.teachers || []);
+        setSchoolYear(data.school_year ?? null);
         setTotal(count);
         setError(null);
       } catch (err) {
@@ -654,6 +656,9 @@ function TeachersPageContent() {
     <main className="flex-1 overflow-y-auto p-6 lg:p-8">
       <div className="flex flex-row items-center justify-between gap-4 mb-4 sm:mb-6 lg:mb-8">
         <h1 className="font-outfit font-semibold text-2xl sm:text-3xl text-[#121212] leading-5">Teachers</h1>
+        {schoolYear && (
+          <p className="mr-auto font-inter text-sm text-[#6F6C70]">Rating, risk and reports: {schoolYear}</p>
+        )}
         <button
           type="button"
           onClick={() => setPanel({ mode: "add", teacher: null })}
@@ -837,7 +842,11 @@ function TeachersPageContent() {
                   const active = String(t.status) === "1";
                   return (
                     <tr key={t.id} className="border-b border-[#F2F4F7] hover:bg-[#F8FAFF] transition-colors">
-                      <td className={TD_CLS}>{t.name}</td>
+                      <td className={TD_CLS}>
+                        <Link href={`/admin/teachers/${t.id}`} className="text-[#0171F9] hover:underline">
+                          {t.name}
+                        </Link>
+                      </td>
                       <td className={TD_CLS}>
                         {t.schools?.school_name ? (
                           <Link href={`/admin/schools/${t.schools.id}`}>

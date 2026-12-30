@@ -1,5 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
+import { resolveYearView, yearFields } from "@/lib/schoolYearView";
+import { getTeacherHistory } from "@/lib/teacherHistory";
+import { getCurrentSession } from "@/lib/schoolAccess";
 
 export async function GET(
   req: NextRequest,
@@ -31,18 +34,68 @@ export async function GET(
       );
     }
 
+    // Set up: one school year's figures (current unless ?year= says otherwise;
+    // "all" = the lifetime figures; signed-out visitors: current year only).
+    const session = await getCurrentSession();
+    const view = await resolveYearView(supabase, req.nextUrl.searchParams.get("year"), session?.user?.role);
+    const failure = () =>
+      NextResponse.json({ success: false, message: "Failed to fetch teacher details" }, { status: 500 });
+    if (!view.ok) return failure();
+    if (view.year) {
+      const { data: stats, error: statsError } = await supabase
+        .from("teacher_year_stats")
+        .select("rating_avg, rating_review_count, teacher_yes, teacher_no, teacher_maybe")
+        .eq("teacher_id", id)
+        .eq("school_year_id", view.year.id)
+        .maybeSingle();
+      if (statsError) return failure();
+      // No row: a clean year.
+      Object.assign(teacher, {
+        rating_avg: null,
+        rating_review_count: 0,
+        teacher_yes: 0,
+        teacher_no: 0,
+        teacher_maybe: 0,
+        ...stats,
+      });
+    }
+
+    // A past (or later) year: the school for THAT year, by the same rule Browse
+    // Teachers lists the teacher under (view teachers_by_year); null = none that
+    // year. school_id and schools stay the current school, because report access
+    // and "Request Access" go by it.
+    let yearSchool: { id: number; school_name: string } | null | undefined;
+    if (view.year && !view.year.is_current) {
+      const { data: row, error: rowError } = await supabase
+        .from("teachers_by_year")
+        .select("school_id, school_name")
+        .eq("id", id)
+        .eq("school_year_id", view.year.id)
+        .maybeSingle();
+      if (rowError) return failure();
+      yearSchool = row?.school_id ? { id: row.school_id, school_name: row.school_name } : null;
+    }
+
+    // Every year this visitor may see, so the page can list the schools.
+    const history = await getTeacherHistory(supabase, id, view.years);
+    if (history === null) return failure();
+
     // General info only - counts, not report content. Detailed report
     // content is only served (and access-controlled) via the separate
     // /reports endpoint, mirroring the school detail page.
-    const { count: totalReports, error: reportsError } = await supabase
-      .from("reports")
-      .select("*", { count: "exact" })
-      .eq("teacher_id", id)
-      .eq("status", 2)
-      .eq("feedback_only", false)
-      .not("published_at", "is", null)
-      .eq("rating_version", 2)
-      .limit(0);
+    const published = () => {
+      const query = supabase
+        .from("reports")
+        .select("*", { count: "exact" })
+        .eq("teacher_id", id)
+        .eq("status", 2)
+        .eq("feedback_only", false)
+        .not("published_at", "is", null)
+        .eq("rating_version", 2);
+      return view.year ? query.eq("school_year_id", view.year.id) : query;
+    };
+
+    const { count: totalReports, error: reportsError } = await published().limit(0);
 
     if (reportsError) {
       return NextResponse.json(
@@ -56,48 +109,22 @@ export async function GET(
       { count: noCount },
       { count: maybeCount },
     ] = await Promise.all([
-      supabase
-        .from("reports")
-        .select("*", { count: "exact" })
-        .eq("teacher_id", id)
-        .eq("status", 2)
-        .eq("feedback_only", false)
-        .not("published_at", "is", null)
-        .eq("rating_version", 2)
-        .eq("return_to_teacher", 1)
-        .limit(0),
-
-      supabase
-        .from("reports")
-        .select("*", { count: "exact" })
-        .eq("teacher_id", id)
-        .eq("status", 2)
-        .eq("feedback_only", false)
-        .not("published_at", "is", null)
-        .eq("rating_version", 2)
-        .eq("return_to_teacher", 2)
-        .limit(0),
-
-      supabase
-        .from("reports")
-        .select("*", { count: "exact" })
-        .eq("teacher_id", id)
-        .eq("status", 2)
-        .eq("feedback_only", false)
-        .not("published_at", "is", null)
-        .eq("rating_version", 2)
-        .eq("return_to_teacher", 3)
-        .limit(0),
+      published().eq("return_to_teacher", 1).limit(0),
+      published().eq("return_to_teacher", 2).limit(0),
+      published().eq("return_to_teacher", 3).limit(0),
     ]);
-
 
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
     const { teacher_yes, teacher_no, teacher_maybe, ...publicTeacher } = teacher;
 
     return NextResponse.json({
       success: true,
+      ...yearFields(view),
+      history,
       teacher: {
         ...publicTeacher,
+        // Only when another year than the current one is shown.
+        ...(yearSchool !== undefined && { year_school: yearSchool }),
         // "Total Reports" counts published version-2 reports only; version-1
         // (legacy) reports are shown on the admin Reports listing page alone.
         // Live count, not the stored teachers.total_reports (which includes V1).

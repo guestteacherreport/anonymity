@@ -4,6 +4,7 @@ import { requireAdmin } from "@/lib/apiAuth";
 import { parseTeacherStatus } from "@/lib/function";
 import { parseTeacherListState } from "@/lib/pagination";
 import { createTeacher, listTeachers } from "@/lib/adminTeachers";
+import { getCurrentSchoolYearRecord } from "@/lib/schoolYearRecords";
 
 // Query building, validation and the request pattern live in
 // lib/adminTeachers.ts (unit-tested with a fake client). These handlers only
@@ -15,8 +16,12 @@ export async function GET(req: NextRequest) {
     const auth = await requireAdmin();
     if (auth.response) return auth.response;
 
-    const result = await listTeachers(supabase, parseTeacherListState(req.nextUrl.searchParams));
-    return NextResponse.json(result.body, { status: result.status });
+    const current = await getCurrentSchoolYearRecord(supabase);
+    if (!current.ok) return NextResponse.json({ success: false, message: "Failed to fetch teachers" }, { status: 500 });
+    const year = current.value?.id ? current.value : null;
+
+    const result = await listTeachers(supabase, parseTeacherListState(req.nextUrl.searchParams), year !== null);
+    return NextResponse.json({ ...result.body, school_year: year?.label ?? null }, { status: result.status });
   } catch (error) {
     console.error("Admin teachers list failure:", error);
     return NextResponse.json({ success: false, message: "Failed to fetch teachers" }, { status: 500 });

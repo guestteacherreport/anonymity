@@ -654,6 +654,9 @@ function SubmitReportForm() {
         } else if (data.field === "teacherId") {
           setErrors((prev) => ({ ...prev, teacherName: data.message }));
           scrollToError({ teacherName: data.message });
+        } else if (data.field === "date") {
+          setErrors((prev) => ({ ...prev, date: data.message }));
+          scrollToError({ date: data.message });
         } else if (data.field) {
           setErrors((prev) => ({ ...prev, ratings: data.message }));
           scrollToError({ ratings: data.message });

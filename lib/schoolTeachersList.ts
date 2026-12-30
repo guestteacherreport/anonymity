@@ -13,6 +13,8 @@ export type SchoolTeachersQuery = {
   risk: string;
   status: string;
   columns: string;
+  // "teachers_current_year" once school years are set up (admin list).
+  table?: string;
 };
 
 type Result = { status: number; body: Record<string, unknown> };
@@ -20,7 +22,7 @@ type Result = { status: number; body: Record<string, unknown> };
 // The query builder's generic types are too deep to infer through a helper.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export async function listSchoolTeachers(supabase: any, input: SchoolTeachersQuery): Promise<Result> {
-  const { schoolId, search, risk, status, columns } = input;
+  const { schoolId, search, risk, status, columns, table = "teachers" } = input;
   const page = parsePageParam(input.page);
 
   // A search within one school can still match many teachers, so give an
@@ -61,7 +63,7 @@ export async function listSchoolTeachers(supabase: any, input: SchoolTeachersQue
   // id breaks ties between teachers with the same name so rows can't shift
   // between pages.
   const { data: teachersData, error: teachersError, count } = await applyFilters(
-    supabase.from("teachers").select(columns, { count: "exact" })
+    supabase.from(table).select(columns, { count: "exact" })
   )
     .order("name", { ascending: true })
     .order("id", { ascending: true })
@@ -73,7 +75,7 @@ export async function listSchoolTeachers(supabase: any, input: SchoolTeachersQue
     // valid page.
     if (teachersError.code === RANGE_NOT_SATISFIABLE) {
       const { count: total, error: countError } = await applyFilters(
-        supabase.from("teachers").select("id", { count: "exact" })
+        supabase.from(table).select("id", { count: "exact" })
       ).limit(0);
 
       if (!countError) {

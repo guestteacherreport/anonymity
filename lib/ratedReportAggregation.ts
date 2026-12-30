@@ -16,7 +16,7 @@
 
 import { runAfterResponse } from "@/lib/backgroundTask";
 import { supabase } from "@/lib/supabase";
-import { dueForSummary, generateRatingSummaries, summariesFailed } from "@/lib/ratingSummaries";
+import { dueForSummary, generateRatingSummaries, generateYearSummaries, summariesFailed } from "@/lib/ratingSummaries";
 import { NOT_SCHEDULED_REASON, recordSummaryOutcomes } from "@/lib/summaryFailures";
 import { AUTO_RETRY_LIMIT } from "@/lib/reviewQuestions";
 
@@ -76,6 +76,8 @@ export async function runSummariesLogged(report: ReportRef, result: AggregateRes
   } catch (error) {
     console.error(`[AI_SUMMARY_FAILED] ${ids} durationMs=${Date.now() - started} reason=${error instanceof Error ? error.message : String(error)}`);
   }
+  // Never throws.
+  await generateYearSummaries(report.id, { school: report.school_id != null, teacher: report.teacher_id != null });
 }
 
 // The summaries could not even be started: record a failure for each part that

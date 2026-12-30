@@ -7,8 +7,36 @@ import { supabase } from "@/lib/supabase";
 import { LocationIcon } from "@/lib/icons";
 import { getSentiment } from "@/lib/function";
 import { getPublishedContentPage } from "@/lib/content-pages";
+import { getCurrentSchoolYearRecord } from "@/lib/schoolYearRecords";
 
 export const dynamic = "force-dynamic";
+
+// Latest published reviews. Public, so once school years are set up only the
+// current year's are shown. If the year can't be read, nothing is shown.
+async function getRecentReports() {
+  const current = await getCurrentSchoolYearRecord(supabase);
+  if (!current.ok) return { data: [] };
+
+  let query = supabase
+    .from("reports")
+    .select(`
+      school_name,
+      feedback,
+      AI_sentiment,
+      created_at,
+      grade_level,
+      schools (
+        city,
+        state
+      )
+    `)
+    .eq("status", 2)
+    .eq("feedback_only", false)
+    .not("published_at", "is", null);
+  if (current.value?.id) query = query.eq("school_year_id", current.value.id);
+
+  return query.order("created_at", { ascending: false }).limit(3);
+}
 
 async function getHomePageData() {
   try {
@@ -18,26 +46,7 @@ async function getHomePageData() {
       schoolsCountResult,
       content,
     ] = await Promise.all([
-      supabase
-        .from("reports")
-        .select(`
-          school_name,
-          feedback,
-          AI_sentiment,
-          created_at,
-          grade_level,
-          schools (
-            city,
-            state
-          )
-        `)
-        .eq("status", 2)
-        .eq("feedback_only", false)
-        .not("published_at", "is", null)
-        .order("created_at", {
-          ascending: false,
-        })
-        .limit(3),
+      getRecentReports(),
 
       supabase
         .from("reports")

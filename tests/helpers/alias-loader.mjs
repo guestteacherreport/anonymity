@@ -17,6 +17,7 @@ const FAKES = {
   "next/server": fake("nextserver"),
   "@/lib/auth": fake("authoptions"),
   "@/lib/ratingSummaries": fake("summaries"),
+  "@/lib/schoolYearReadiness": fake("readiness"),
 };
 
 export async function resolve(specifier, context, nextResolve) {

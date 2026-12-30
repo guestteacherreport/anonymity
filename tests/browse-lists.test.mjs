@@ -124,7 +124,7 @@ test("browse state: URL round trip for school and teacher lists", () => {
   assert.deepEqual(parseBrowseState(new URLSearchParams(serializeBrowseState(school)), "school"), school);
 
   const teacher = parseBrowseState(params("page=2&q=Mary+Galindo&rating=3&grade=Elementary&year=2024-2025"), "teacher");
-  assert.deepEqual(teacher, { ...DEFAULT_BROWSE_STATE, page: 2, q: "Mary Galindo", ratings: [3] }); // school-only params ignored
+  assert.deepEqual(teacher, { ...DEFAULT_BROWSE_STATE, page: 2, q: "Mary Galindo", ratings: [3], year: "2024-2025" }); // grade is school-only
   assert.equal(serializeBrowseState(DEFAULT_BROWSE_STATE), "");
 });
 

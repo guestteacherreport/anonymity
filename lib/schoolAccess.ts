@@ -38,3 +38,15 @@ export async function hasSchoolReportAccess(
   }
   return false;
 }
+
+// Schools this guest teacher may NOT read (access is allowed by default).
+// null = could not be read: callers must refuse.
+export async function getDeniedSchoolIds(userId: string): Promise<number[] | null> {
+  const { data, error } = await supabase
+    .from("school_access_requests")
+    .select("school_id")
+    .eq("user_id", userId)
+    .neq("status", "approved");
+  if (error) return null;
+  return (data ?? []).map((row) => Number(row.school_id));
+}

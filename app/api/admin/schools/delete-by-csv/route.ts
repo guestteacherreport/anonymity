@@ -1,6 +1,7 @@
 import { getServerSession } from "next-auth";
 import { NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
+import { describeBlockedDelete } from "@/lib/schoolDeleteBlockers";
 import { chunkArray, parseSchoolExcel } from "@/lib/school-import";
 import { authOptions } from "@/lib/auth";
 
@@ -167,6 +168,11 @@ for (const chunk of chunks) {
         .from("schools")
         .delete()
         .in("id", matchingIds);
+
+      // 23503: something still points at one of them.
+      if (error?.code === "23503") {
+        return NextResponse.json(await describeBlockedDelete(supabase, matchingIds), { status: 409 });
+      }
 
       if (error) {
         return NextResponse.json(

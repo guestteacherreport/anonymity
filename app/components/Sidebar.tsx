@@ -63,7 +63,12 @@ const DataExportIcon = ({ active }: { active: boolean }) => (
   </svg>
 );
 
-
+const SchoolYearsIcon = ({ active }: { active: boolean }) => (
+  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <rect x="0.75" y="2.25" width="14.5" height="13" rx="2" stroke={active ? "white" : "#666666"} strokeWidth="1.4" strokeLinejoin="round" />
+    <path d="M0.75 6.4H15.25M4.5 0.75V3.75M11.5 0.75V3.75" stroke={active ? "white" : "#666666"} strokeWidth="1.4" strokeLinecap="round" />
+  </svg>
+);
 
 export default function Sidebar() {
   const pathname = usePathname();
@@ -88,6 +93,11 @@ export default function Sidebar() {
       name: "Teachers",
       href: "/admin/teachers",
       icon: TeachersIcon,
+    },
+    {
+      name: "School Years",
+      href: "/admin/school-years",
+      icon: SchoolYearsIcon,
     },
     {
       name: "Users & Roles",

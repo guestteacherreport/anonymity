@@ -17,3 +17,8 @@ export async function requireRole(roles) {
   const denied = globalThis.__t?.adminDenied;
   return denied ? { response: denied } : {};
 }
+
+// Always the REAL check, from globalThis.__t.session (next-auth is faked).
+export async function requireSession() {
+  return (await real()).requireSession();
+}

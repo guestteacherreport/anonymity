@@ -169,8 +169,9 @@ test("cron publisher never selects or marks feedback only", () => {
 
 const PUBLIC_REPORT_QUERIES = [
   // [file, number of reports queries that must exclude feedback only]
-  ["app/api/view-teacher/[id]/route.ts", 4], // total + yes/no/maybe counts
-  ["app/api/view-teacher/[id]/reports/route.ts", 1],
+  ["app/api/view-teacher/[id]/route.ts", 1], // one builder for total + yes/no/maybe counts
+  ["lib/teacherHistory.ts", 1], // schools per year on the teacher page
+  ["app/api/view-teacher/[id]/reports/route.ts", 2], // the page + "anything readable?" count
   ["app/api/view-school/[id]/reports/route.ts", 1],
   ["app/api/schools/[id]/route.ts", 2],
   ["app/page.tsx", 2], // home page recent reports + total count

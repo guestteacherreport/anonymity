@@ -120,6 +120,13 @@ export async function DELETE(_req: NextRequest, { params }: Ctx) {
     const { error } = await supabase.from("teachers").delete().eq("id", teacherId);
     if (error) {
       console.error("Admin teacher delete error:", error);
+      // 23503 = the teacher has school-year history.
+      if (error.code === "23503") {
+        return NextResponse.json(
+          { success: false, message: "This teacher has history from earlier schools or years and can't be deleted. Set the teacher to Inactive instead." },
+          { status: 409 }
+        );
+      }
       return NextResponse.json({ success: false, message: "Failed to delete teacher" }, { status: 500 });
     }
 

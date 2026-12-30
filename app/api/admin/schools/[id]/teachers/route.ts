@@ -3,6 +3,7 @@ import { supabase } from "@/lib/supabase";
 import { parseTeacherStatus } from "@/lib/function";
 import { requireAdmin } from "@/lib/apiAuth";
 import { listSchoolTeachers } from "@/lib/schoolTeachersList";
+import { getCurrentSchoolYearRecord } from "@/lib/schoolYearRecords";
 import { BULK_TEACHER_LIMIT, parseTeacherNames, planBulkTeachers } from "@/lib/teacherBulk";
 
 const PAGE_SIZE = 1000;
@@ -162,6 +163,12 @@ export async function GET(
       return NextResponse.json({ success: false, message: "Invalid school id" }, { status: 400 });
     }
 
+    // Set up: rating, risk and counts are the current year's.
+    const current = await getCurrentSchoolYearRecord(supabase);
+    if (!current.ok) {
+      return NextResponse.json({ success: false, message: "Failed to fetch teachers" }, { status: 500 });
+    }
+
     const q = req.nextUrl.searchParams;
     const result = await listSchoolTeachers(supabase, {
       schoolId: String(schoolId),
@@ -171,6 +178,7 @@ export async function GET(
       risk: q.get("risk") || "",
       status: q.get("status") || "",
       columns: ADMIN_TEACHER_LIST_COLUMNS,
+      table: current.value?.id ? "teachers_current_year" : "teachers",
     });
     // total_reports = published version-2 reports (rating_review_count); the
     // stored teachers.total_reports includes legacy version-1 reports.

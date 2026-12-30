@@ -24,6 +24,30 @@ export async function DELETE(
       );
     }
 
+    // Same rule as /api/admin/teachers/:id: a teacher with reports or calendar
+    // events is never deleted (reports.teacher_id has no foreign key).
+    const [reports, events] = await Promise.all([
+      supabase.from("reports").select("id", { count: "exact" }).eq("teacher_id", id).limit(0),
+      supabase.from("calendar_event").select("id", { count: "exact" }).eq("teacher_id", id).limit(0),
+    ]);
+    if (reports.error || events.error) {
+      console.error("Teacher delete dependency check error:", reports.error || events.error);
+      return NextResponse.json({ success: false, message: "Failed to delete teacher" }, { status: 500 });
+    }
+    const linked = [
+      reports.count ? `${reports.count} report${reports.count === 1 ? "" : "s"}` : "",
+      events.count ? `${events.count} calendar event${events.count === 1 ? "" : "s"}` : "",
+    ].filter(Boolean);
+    if (linked.length > 0) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: `This teacher can't be deleted because it has ${linked.join(" and ")}. Set the teacher to Inactive instead.`,
+        },
+        { status: 409 }
+      );
+    }
+
     const { error } = await supabase
       .from("teachers")
       .delete()
@@ -31,6 +55,14 @@ export async function DELETE(
 
     if (error) {
       console.error("Supabase delete error:", error);
+
+      // 23503 = the teacher has school-year history (or other linked records).
+      if (error.code === "23503") {
+        return NextResponse.json(
+          { success: false, message: "This teacher has history and can't be deleted. Set the teacher to Inactive instead." },
+          { status: 409 }
+        );
+      }
 
       return NextResponse.json(
         { success: false, message: error.message },

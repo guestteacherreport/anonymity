@@ -13,6 +13,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { goBackToList } from "@/lib/browseList";
 import { useSession } from "next-auth/react";
+import type { SchoolYearOption } from "@/app/components/YearSelect";
 
 // --- Icon Components ---
 
@@ -300,7 +301,11 @@ function ReviewCard({ review }: { review: Review }) {
                   <path fillRule="evenodd" clipRule="evenodd" d="M3.84564 5.23126C3.56002 5.23126 3.2861 5.34473 3.08414 5.54669C2.88218 5.74865 2.76872 6.02257 2.76872 6.30819C2.76872 6.5938 2.88218 6.86772 3.08414 7.06969C3.2861 7.27165 3.56002 7.38511 3.84564 7.38511C4.13126 7.38511 4.40518 7.27165 4.60714 7.06969C4.8091 6.86772 4.92256 6.5938 4.92256 6.30819C4.92256 6.02257 4.8091 5.74865 4.60714 5.54669C4.40518 5.34473 4.13126 5.23126 3.84564 5.23126ZM1.84564 6.30819C1.84564 5.77775 2.05636 5.26905 2.43143 4.89397C2.8065 4.5189 3.31521 4.30819 3.84564 4.30819C4.37607 4.30819 4.88478 4.5189 5.25985 4.89397C5.63492 5.26905 5.84564 5.77775 5.84564 6.30819C5.84564 6.83862 5.63492 7.34733 5.25985 7.7224C4.88478 8.09747 4.37607 8.30818 3.84564 8.30818C3.31521 8.30818 2.8065 8.09747 2.43143 7.7224C2.05636 7.34733 1.84564 6.83862 1.84564 6.30819ZM6.15333 2.92357C6.15333 2.80117 6.20196 2.68377 6.28851 2.59722C6.37507 2.51066 6.49246 2.46204 6.61487 2.46204H10.3072C10.4296 2.46204 10.547 2.51066 10.6335 2.59722C10.7201 2.68377 10.7687 2.80117 10.7687 2.92357C10.7687 3.04598 10.7201 3.16338 10.6335 3.24993C10.547 3.33649 10.4296 3.38511 10.3072 3.38511H6.61487C6.49246 3.38511 6.37507 3.33649 6.28851 3.24993C6.20196 3.16338 6.15333 3.04598 6.15333 2.92357ZM7.99948 5.38511C7.99948 5.2627 8.04811 5.14531 8.13466 5.05875C8.22122 4.9722 8.33861 4.92357 8.46102 4.92357H10.3072C10.4296 4.92357 10.547 4.9722 10.6335 5.05875C10.7201 5.14531 10.7687 5.2627 10.7687 5.38511C10.7687 5.50752 10.7201 5.62491 10.6335 5.71147C10.547 5.79802 10.4296 5.84665 10.3072 5.84665H8.46102C8.33861 5.84665 8.22122 5.79802 8.13466 5.71147C8.04811 5.62491 7.99948 5.50752 7.99948 5.38511Z" fill="#121212" />
                 </svg>
 
-                <Link href={`/teacher/${review.teacher_id}`} className="text-[#121212] font-inter text-xs sm:text-sm font-medium">{review.teacher_name}</Link>
+                {review.teacher_id ? (
+                  <Link href={`/teacher/${review.teacher_id}`} className="text-[#121212] font-inter text-xs sm:text-sm font-medium">{review.teacher_name}</Link>
+                ) : (
+                  <span className="text-[#121212] font-inter text-xs sm:text-sm font-medium">{review.teacher_name}</span>
+                )}
               </div>
               {/* <span className="w-[3px] h-[3px] rounded-full bg-[#676767]" /> */}
             </>
@@ -494,6 +499,13 @@ function ReviewCard({ review }: { review: Review }) {
 
 type AccessStatus = "none" | "pending" | "approved" | "rejected" | "revoked";
 
+// The year chosen on Browse Schools, carried in "?from=". The server ignores it
+// for anyone who may not see past years.
+function yearFromList() {
+  const from = new URLSearchParams(window.location.search).get("from");
+  return new URLSearchParams(from ?? "").get("year")?.slice(0, 4) ?? "";
+}
+
 export default function SchoolDetailPage() {
   const params = useParams();
   const schoolId = params?.id as string;
@@ -512,6 +524,8 @@ export default function SchoolDetailPage() {
   const [loadingAccess, setLoadingAccess] = useState(true);
   const [requestingAccess, setRequestingAccess] = useState(false);
   const itemsPerPage = 10;
+  const [shownYear, setShownYear] = useState("all");
+  const [schoolYears, setSchoolYears] = useState<SchoolYearOption[]>([]);
 
   const router = useRouter();
 
@@ -567,6 +581,8 @@ export default function SchoolDetailPage() {
   useEffect(() => {
 
     if (!hasReportAccess) return;
+    // A superseded request must not replace a newer answer.
+    let stale = false;
 
     const fetchReports = async () => {
       try {
@@ -578,11 +594,14 @@ export default function SchoolDetailPage() {
           limit: itemsPerPage.toString(),
           status: activeFilter,
         });
+        const requestedYear = yearFromList();
+        if (requestedYear) params.set("year", requestedYear);
         const response = await fetch(`/api/view-school/${schoolId}/reports?${params}`);
         if (!response.ok) {
           throw new Error("Failed to fetch school data");
         }
         const data: ApiResponse = await response.json();
+        if (stale) return;
 
         if (data?.success) {
           setReviews(data.reports || []);
@@ -600,40 +619,60 @@ export default function SchoolDetailPage() {
     };
 
     if (currentPage > 0) fetchReports();
+    return () => {
+      stale = true;
+    };
 
   }, [activeFilter, currentPage, hasReportAccess])
 
   useEffect(() => {
-    if (!schoolId) return;
+    if (!schoolId || sessionStatus === "loading") return;
+    let stale = false;
 
     const fetchSchoolData = async () => {
       try {
 
         setLoading(true);
 
-        const response = await fetch(`/api/view-school/${schoolId}`);
+        const requestedYear = yearFromList();
+        const response = await fetch(`/api/view-school/${schoolId}${requestedYear ? `?year=${requestedYear}` : ""}`);
         if (!response.ok) {
           throw new Error("Failed to fetch school data");
         }
-        const data: ApiResponse = await response.json();
+        const data: ApiResponse & {
+          school_years?: SchoolYearOption[];
+          selected_year?: string;
+        } = await response.json();
+        if (stale) return;
 
         if (data?.success) {
           setSchoolData(data.school);
+          setSchoolYears(data.school_years || []);
+          setShownYear(data.selected_year || "all");
         } else {
           setError("School not found");
         }
       } catch (err) {
+        if (stale) return;
         setError(err instanceof Error ? err.message : "An error occurred");
-        setLoading(false);
         toast.error(err instanceof Error ? err.message : "An error occurred");
       } finally {
-        setLoading(false);
-        setCurrentPage(1)
+        // A superseded request leaves the loading screen to the newer one.
+        if (!stale) {
+          setLoading(false);
+          setCurrentPage(1);
+        }
       }
     };
 
     fetchSchoolData();
-  }, [schoolId]);
+    return () => {
+      stale = true;
+    };
+    // Signing in or out changes which years the server offers.
+  }, [schoolId, sessionStatus]);
+
+  const yearLabel = schoolYears.find((y) => String(y.start_year) === shownYear)?.label;
 
   if (loading) {
     return (
@@ -818,6 +857,20 @@ export default function SchoolDetailPage() {
                 </div>
               </div>
             </div>
+
+            {/* The year shown: same style as the figures beside it, at the right */}
+            {yearLabel && (
+              <div className="flex flex-col gap-1 sm:gap-2 sm:ml-auto sm:items-end">
+                <span className="text-[#AFAFB2] font-[Outfit] text-sm sm:text-base font-medium leading-6 sm:leading-7">School Year</span>
+                <div className="flex items-center gap-1.5">
+                  <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#0171F9" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <rect x="3" y="4" width="18" height="18" rx="2" />
+                    <path d="M16 2v4M8 2v4M3 10h18" />
+                  </svg>
+                  <span className="text-[#191C1D] font-[Outfit] text-lg sm:text-xl font-semibold">{yearLabel}</span>
+                </div>
+              </div>
+            )}
           </div>
         </div>
 

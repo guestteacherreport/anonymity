@@ -20,6 +20,8 @@ import {
   TEACHER_NOT_FOUND_MESSAGE,
   validateRatings,
 } from "@/lib/reviewQuestions";
+import { checkAssignmentDate, isPastYearAssignment, listSchoolYears } from "@/lib/schoolYearRecords";
+import { findMemberByName, hasMembership } from "@/lib/reportTeacher";
 
 export async function POST(req: Request) {
   try {
@@ -105,31 +107,87 @@ export async function POST(req: Request) {
       );
     }
 
-    // 4. A supplied teacherId must reference an existing teacher (there is no
+    // 4. School-year rule for the Date of Assignment (no effect until school
+    //    years are set up). The submission date plays no part.
+    const schoolYears = await listSchoolYears(supabase);
+    if (!schoolYears.ok) {
+      return NextResponse.json(
+        { error: schoolYears.message, message: "We couldn't check the school year, so nothing was saved. Please try again." },
+        { status: schoolYears.status }
+      );
+    }
+    const assignment = checkAssignmentDate(date, schoolYears.value);
+    if (!assignment.ok) {
+      return NextResponse.json(
+        { error: "INVALID_ASSIGNMENT_DATE", message: assignment.message, field: "date" },
+        { status: 400 }
+      );
+    }
+
+    // Today's roster is evidence for the current year and for a later year that
+    // has been added but not rolled into yet (its dates have begun, and nobody
+    // is recorded for it until the rollover). It proves nothing about an earlier
+    // year.
+    const currentYear = schoolYears.value.find((y) => y.is_current) ?? null;
+    const useCurrentRoster = !assignment.initialized || !isPastYearAssignment(date, currentYear);
+
+    // 5. A supplied teacherId must reference an existing teacher (there is no
     //    foreign key, so a deleted or stale id would otherwise save a report
     //    that can never reach any teacher rating). A custom typed name without
     //    an id is unaffected.
     let validTeacherId: number | null = null;
+    // Selected a teacher whose place at this school in that year isn't
+    // recorded: the report keeps the name and is not linked to any teacher.
+    let unverifiedTeacherName: string | null = null;
     if (teacherId) {
       validTeacherId = parsePositiveId(teacherId);
-      let teacherExists = false;
+      let teacher: { id: number; name?: string; school_id?: number | string | null } | null = null;
 
       if (validTeacherId !== null) {
         const { data: teacherRow, error: teacherLookupError } = await supabase
           .from("teachers")
-          .select("id")
+          .select("id, name, school_id")
           .eq("id", validTeacherId)
           .maybeSingle();
 
         if (teacherLookupError) {
           return NextResponse.json({ error: teacherLookupError.message }, { status: 500 });
         }
-        teacherExists = Boolean(teacherRow);
+        teacher = teacherRow;
       }
 
-      if (!teacherExists) {
+      if (validTeacherId === null || !teacher) {
         return NextResponse.json(
           { error: "TEACHER_NOT_FOUND", message: TEACHER_NOT_FOUND_MESSAGE, field: "teacherId" },
+          { status: 400 }
+        );
+      }
+
+      // The teacher must belong to the selected school: today where today's
+      // roster counts, otherwise as recorded for that year.
+      const atSchoolNow = Number(teacher.school_id) === validSchoolId;
+      let linked = atSchoolNow && useCurrentRoster;
+
+      if (!linked && assignment.initialized) {
+        const membership = await hasMembership(supabase, validTeacherId, validSchoolId, assignment.yearId);
+        if (!membership.ok) {
+          return NextResponse.json({ error: "Failed to check the teacher" }, { status: 500 });
+        }
+        linked = membership.member;
+        if (!linked && atSchoolNow) {
+          unverifiedTeacherName = teacher.name ?? null;
+          validTeacherId = null;
+          linked = true;
+        }
+      }
+
+      if (!linked) {
+        return NextResponse.json(
+          {
+            error: "TEACHER_NOT_AT_SCHOOL",
+            message: "That teacher isn't listed at the selected school. Please choose the teacher again.",
+            field: "teacherId",
+          },
           { status: 400 }
         );
       }
@@ -249,28 +307,49 @@ export async function POST(req: Request) {
     let resolvedTeacherId = validTeacherId;
     const trimmedTeacherName = typeof teacherName === "string" ? teacherName.trim() : "";
 
-    if (!resolvedTeacherId && trimmedTeacherName) {
-      const escapedTeacherName = trimmedTeacherName.replace(/[%_\\]/g, (match) => `\\${match}`);
+    // A typed name (not a teacher picked from the list).
+    const typedName = teacherId ? "" : trimmedTeacherName;
 
-      const { data: existingTeacher, error: existingTeacherError } = await supabase
+    // Two teachers answer to this name: the report keeps it and links nobody.
+    let ambiguousName = false;
+
+    // Set up: first whoever is recorded at this school in the report's year.
+    if (typedName && assignment.initialized) {
+      const member = await findMemberByName(supabase, typedName, validSchoolId, assignment.yearId);
+      if (!member.ok) {
+        return NextResponse.json({ error: "Failed to check the teacher" }, { status: 500 });
+      }
+      resolvedTeacherId = member.teacherId;
+      ambiguousName = member.ambiguous;
+    }
+
+    // Matched against, or added to, the current roster only where it counts
+    // (see useCurrentRoster). For an earlier year the typed name is kept on the
+    // report and no teacher is linked or created.
+    if (!resolvedTeacherId && !ambiguousName && typedName && useCurrentRoster) {
+      const escapedTeacherName = typedName.replace(/[%_\\]/g, (match) => `\\${match}`);
+
+      const { data: sameName, error: existingTeacherError } = await supabase
         .from("teachers")
         .select("id")
         .eq("school_id", validSchoolId)
         .ilike("name", escapedTeacherName)
-        .maybeSingle();
+        .limit(2);
 
       if (existingTeacherError) {
         return NextResponse.json({ error: existingTeacherError.message }, { status: 500 });
       }
 
-      if (existingTeacher) {
-        resolvedTeacherId = existingTeacher.id;
+      if (sameName?.length === 1) {
+        resolvedTeacherId = sameName[0].id;
+      } else if (sameName?.length) {
+        // Two of that name on the roster: link and create nobody.
       } else if (!feedbackOnly) {
         // Private feedback must never create a (public) teacher profile - it
         // keeps the typed name in teacher_name only.
         const { data: newTeacher, error: newTeacherError } = await supabase
           .from("teachers")
-          .insert({ name: trimmedTeacherName, school_id: validSchoolId, status: 1 })
+          .insert({ name: typedName, school_id: validSchoolId, status: 1 })
           .select("id")
           .single();
 
@@ -304,7 +383,7 @@ export async function POST(req: Request) {
 
           teacher_id: resolvedTeacherId,
 
-          teacher_name: teacherName,
+          teacher_name: teacherName || unverifiedTeacherName,
 
           date_of_assignment: date,
 

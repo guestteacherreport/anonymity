@@ -13,3 +13,6 @@ export async function generateRatingSummaries(input) {
 }
 export const summariesFailed = (o) => o.school.status === "failed" || o.teacher.status === "failed";
 export const dueForSummary = real.dueForSummary;
+export async function generateYearSummaries(reportId, parts) {
+  if (globalThis.__t.realSummaries) return real.generateYearSummaries(reportId, parts);
+}

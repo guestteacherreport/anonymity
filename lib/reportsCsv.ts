@@ -145,6 +145,9 @@ const INTERNAL_KEYS = [
   "ai_summary_school_error",
   "ai_summary_teacher_error",
   "ai_summary_failed_at",
+  // Internal key of the school year; a readable School Year column comes with
+  // the year-aware pages.
+  "school_year_id",
 ];
 
 const KNOWN_KEYS = new Set([

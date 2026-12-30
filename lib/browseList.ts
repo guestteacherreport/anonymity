@@ -73,7 +73,7 @@ export interface BrowseState {
   pageSize: number;
   q: string;
   location: string;
-  year: string; // schools only, "2024-2025" or ""
+  year: string; // "2024-2025" or ""
   grades: string[]; // schools only
   ratings: number[];
 }
@@ -132,7 +132,7 @@ export function parseBrowseState(params: ParamReader, kind: BrowseKind): BrowseS
     pageSize,
     q: cleanText(params.get("q"), MAX_SEARCH_CHARS),
     location: cleanText(params.get("location"), MAX_LOCATION_CHARS),
-    year: kind === "school" && isValidSchoolYear(yearRaw) ? yearRaw : "",
+    year: isValidSchoolYear(yearRaw) ? yearRaw : "",
     grades: [...grades],
     ratings,
   };

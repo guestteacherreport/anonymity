@@ -1,6 +1,7 @@
 import { supabase } from "@/lib/supabase";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
+import { resolveYearView } from "@/lib/schoolYearView";
 import {
   RANGE_NOT_SATISFIABLE,
   parseLimitParam,
@@ -44,6 +45,19 @@ export async function GET(request: Request) {
 
     const offset = (page - 1) * limit;
 
+    // The admin teacher page: one teacher's published reviews, for a school year
+    // (the current one unless another is asked for; "all" for every year).
+    const teacherId = Number(searchParams.get("teacherId")) || null;
+    const publishedOnly = searchParams.get("published") === "1";
+    let schoolYearId: number | null = null;
+    if (teacherId) {
+      const view = await resolveYearView(supabase, searchParams.get("year"), "admin");
+      if (!view.ok) {
+        return Response.json({ error: "Failed to fetch reports" }, { status: 500 });
+      }
+      schoolYearId = view.year?.id ?? null;
+    }
+
     // Shared by the page query and the out-of-range count query so the total
     // always matches the active search and filters.
     // The query builder's generic types are too deep to infer through a helper.
@@ -59,6 +73,15 @@ export async function GET(request: Request) {
             `your_name.ilike.%${safeSearch}%`,
           ].join(",")
         );
+      }
+
+      if (teacherId) q = q.eq("teacher_id", teacherId);
+      if (schoolYearId) q = q.eq("school_year_id", schoolYearId);
+      if (publishedOnly) {
+        // A generated teacher rating exists only on new-format reviews, the
+        // ones the teacher's figures count.
+        q = q.eq("status", 2).eq("feedback_only", false).not("published_at", "is", null)
+          .not("rating_teacher_average", "is", null);
       }
 
       // Sentiment filter
@@ -161,9 +184,25 @@ export async function GET(request: Request) {
       );
     }
 
+    // Which rows carry an administrator teacher link (for the history button).
+    // Optional: before the school-year migration the table does not exist.
+    const adminLinked = new Set<number>();
+    if ((data || []).length > 0) {
+      try {
+        const { data: events } = await supabase
+          .from("report_teacher_link_events")
+          .select("report_id")
+          .in("report_id", (data || []).map((row: { id: unknown }) => row.id));
+        (events || []).forEach((e: { report_id: unknown }) => adminLinked.add(Number(e.report_id)));
+      } catch (error) {
+        console.error("Fetch teacher link history failure:", error);
+      }
+    }
+
     const reports = (data || []).map(
       (row: any) => ({
         ...row,
+        has_teacher_link_history: adminLinked.has(Number(row.id)),
 
         // JSONB already parsed by Supabase
         tags: Array.isArray(row.tags)

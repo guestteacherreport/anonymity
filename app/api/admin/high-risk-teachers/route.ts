@@ -2,6 +2,8 @@ import { supabase } from "@/lib/supabase";
 import { NextRequest, NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/apiAuth";
 import { RANGE_NOT_SATISFIABLE, parseLimitParam, parsePageParam } from "@/lib/pagination";
+import { getCurrentSchoolYearRecord } from "@/lib/schoolYearRecords";
+import { listCurrentYearHighRisk } from "@/lib/highRiskYear";
 
 // The label apply_report_aggregates stores (classifyRiskFromTotals: sum < 3 x count).
 const HIGH_RISK = "High";
@@ -21,6 +23,14 @@ export async function GET(request: NextRequest) {
 
   const offset = (page - 1) * limit;
   try {
+    // Set up: the alerts are about the current year. A new year starts clean.
+    const current = await getCurrentSchoolYearRecord(supabase);
+    if (!current.ok) return NextResponse.json({ error: "Failed to fetch high-risk teachers" }, { status: 500 });
+    if (current.value?.id) {
+      const result = await listCurrentYearHighRisk(supabase, current.value, { page, limit, search });
+      return NextResponse.json(result.body, { status: result.status });
+    }
+
     let query = supabase
       .from("teachers")
       .select(`

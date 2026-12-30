@@ -37,7 +37,7 @@ function runReportsQuery(rows, q) {
   return lim ? out.slice(0, lim) : out;
 }
 
-const base = { school_id: 1, teacher_id: 1, status: 2, feedback_only: false, school_comment: null, teacher_comment: null };
+const base = { school_id: 1, teacher_id: 1, status: 2, rating_version: 2, feedback_only: false, school_comment: null, teacher_comment: null };
 const REPORTS = [
   { ...base, feedback: "PUBLISHED_TEXT", published_at: "2026-12-01T00:00:00Z" },
   { ...base, feedback: "UNPUBLISHED_TEXT", published_at: null },
@@ -159,12 +159,12 @@ test("summaries: fewer than 10 eligible reports -> all of them are used", async 
   for (const call of T().openaiCalls) assert.equal(call.input.match(/R\d\d_TEXT/g).length, 3);
 });
 
-test("summaries: new-format reports send their five answers, existing-format reports send text only", async () => {
+test("summaries: only new-format reports are used, the same ones the public counts and ratings use", async () => {
   const legacy = { ...base, feedback: "LEGACY_TEXT", rating_version: null, created_at: "2026-11-30T00:00:00Z", published_at: "2026-12-01T00:00:00Z" };
   setup(orderedDb([eligible[0], legacy]));
   await generateRatingSummaries(SUMMARY_INPUT);
   const [school, teacher] = T().openaiCalls.map((c) => c.input);
-  for (const input of [school, teacher]) assert.match(input, /LEGACY_TEXT/);
+  for (const input of [school, teacher]) assert.doesNotMatch(input, /LEGACY_TEXT/);
   assert.equal((school.match(/answers \(1-5 stars each\)/g) || []).length, 1);
   assert.equal((teacher.match(/answers \(1-5 stars each\)/g) || []).length, 1);
 });

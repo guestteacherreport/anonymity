@@ -391,7 +391,7 @@ test("the term sent to the database is well formed even when the input is cut mi
 // ── Reassignment ────────────────────────────────────────────────────────────
 
 // A scripted database for update tests.
-function updateDb({ current, school = { id: 2, city: "Austin", state: "TX", zipcode: "73301" }, reports = [], events = [], dup = [] }) {
+function updateDb({ current, school = { id: 2, city: "Austin", state: "TX", zipcode: "73301" }, reports = [], events = [], dup = [], currentYear = null }) {
   return fakeDb((q) => {
     const isUpdate = step(q, "update").length > 0;
     if (q.table === "teachers" && isUpdate) return ok(null);
@@ -400,6 +400,7 @@ function updateDb({ current, school = { id: 2, city: "Austin", state: "TX", zipc
     if (q.table === "schools") return ok(school);
     if (q.table === "reports") return ok(reports);
     if (q.table === "calendar_event") return ok(events);
+    if (q.table === "school_years") return ok(currentYear);
     throw new Error(`unexpected table ${q.table}`);
   });
 }

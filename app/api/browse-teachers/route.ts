@@ -2,6 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
 import { applyNameSearch, tokenPatterns } from "@/lib/browseList";
 import { parseLimitParam, parsePageParam, totalPastLastPage } from "@/lib/pagination";
+import { getCurrentSchoolYearRecord } from "@/lib/schoolYearRecords";
+import { resolveYearView, yearFields } from "@/lib/schoolYearView";
+import { getCurrentSession } from "@/lib/schoolAccess";
 
 export async function GET(req: NextRequest) {
   try {
@@ -47,6 +50,33 @@ export async function GET(req: NextRequest) {
       schoolIds = schools?.map(s => s.id) || [];
     }
 
+    // Once school years are set up, ratings and risk are one year's: the current
+    // one, or a past one for admins and guest teachers (lib/schoolYearView.ts).
+    const current = await getCurrentSchoolYearRecord(supabase);
+    if (!current.ok) {
+      return NextResponse.json(
+        { success: false, message: "Failed to fetch teachers data" },
+        { status: 500 }
+      );
+    }
+    const setUp = Boolean(current.value?.id);
+    let pastYearId: number | null = null;
+    let yearOptions: Partial<ReturnType<typeof yearFields>> = {};
+    if (setUp) {
+      const session = await getCurrentSession();
+      // The page sends the label ("2025-2026"); the year is its first part.
+      const view = await resolveYearView(supabase, searchParams.get("year")?.slice(0, 4) ?? null, session?.user?.role);
+      if (!view.ok) {
+        return NextResponse.json(
+          { success: false, message: "Failed to fetch teachers data" },
+          { status: 500 }
+        );
+      }
+      if (view.canViewPast && view.year) {
+        yearOptions = yearFields(view);
+        if (view.year.id !== current.value!.id) pastYearId = view.year.id;
+      }
+    }
     let query = supabase
       .from("teachers")
       // Explicit columns (not "*"): public endpoint. Exactly what the Browse
@@ -69,9 +99,17 @@ export async function GET(req: NextRequest) {
     )
       `,
         { count: "exact" }
-      ).order("name", {
-        ascending: true,
-      });
+      );
+
+    // Same card fields from the year views (school_name is a column there).
+    if (setUp) {
+      query = supabase.from(pastYearId === null ? "teachers_current_year" : "teachers_by_year").select(
+        "id, name, school_id, city, state, risk, rating_avg, rating_review_count, return_to_teacher_percentage, ai_summary, school_name",
+        { count: "exact" }
+      ) as unknown as typeof query;
+    }
+    if (pastYearId !== null) query = query.eq("school_year_id", pastYearId);
+    query = query.order("name", { ascending: true });
 
     if (hasTeacherSearch) {
       query = applyNameSearch(query, "name", searchByTeacher);
@@ -107,7 +145,20 @@ export async function GET(req: NextRequest) {
           `subject.ilike.%${subject}%`
       );
 
-      query = query.or(subjectFilters.join(","));
+      if (setUp) {
+        // The current-year view has no subject column: match on teachers.
+        const lookup = supabase.from("teachers").select(`id`);
+        const { data: matches, error: subjectError } = await lookup.or(subjectFilters.join(","));
+        if (subjectError) {
+          return NextResponse.json(
+            { success: false, message: "Failed to fetch teachers data" },
+            { status: 500 }
+          );
+        }
+        query = query.in("id", (matches ?? []).map((t) => t.id));
+      } else {
+        query = query.or(subjectFilters.join(","));
+      }
     }
 
     if (ratings.length > 0) {
@@ -196,7 +247,17 @@ export async function GET(req: NextRequest) {
       // total_reports = published version-2 reports (rating_review_count); the
       // stored teachers.total_reports includes legacy version-1 reports, which
       // are shown on the admin Reports listing page alone.
-      teachers: (teachers || []).map((t: any) => ({ ...t, total_reports: t.rating_review_count ?? 0 })),
+      teachers: (teachers || []).map((t: any) => {
+        const { school_name, ...row } = t;
+        return {
+          ...row,
+          ...(setUp ? { schools: school_name ? { school_name } : null } : {}),
+          total_reports: t.rating_review_count ?? 0,
+        };
+      }),
+      school_year: current.value?.label ?? null,
+      // Only for those who may choose another year.
+      ...yearOptions,
       pagination: {
         total: count || 0,
         page,

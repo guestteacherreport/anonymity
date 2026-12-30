@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabase } from "@/lib/supabase";
+import { resolveYearView, yearFields } from "@/lib/schoolYearView";
+import { getCurrentSession } from "@/lib/schoolAccess";
 
 export async function GET(
   req: NextRequest,
@@ -30,6 +32,39 @@ export async function GET(
     }
 
 
+    // Set up: one school year's figures (current unless ?year= says otherwise;
+    // "all" = the lifetime figures; signed-out visitors: current year only). Counted ratings for a year are kept in
+    // school_year_stats; no row means a clean year.
+    const session = await getCurrentSession();
+    const view = await resolveYearView(supabase, req.nextUrl.searchParams.get("year"), session?.user?.role);
+    if (!view.ok) {
+      return NextResponse.json(
+        { success: false, message: "Failed to fetch school details" },
+        { status: 500 }
+      );
+    }
+    if (view.year) {
+      const { data: stats, error: statsError } = await supabase
+        .from("school_year_stats")
+        .select("rating_avg, rating_review_count, school_yes, school_no, school_maybe, teacher_yes, teacher_no, teacher_maybe")
+        .eq("school_id", id)
+        .eq("school_year_id", view.year.id)
+        .maybeSingle();
+      if (statsError) {
+        return NextResponse.json(
+          { success: false, message: "Failed to fetch school details" },
+          { status: 500 }
+        );
+      }
+      Object.assign(school, {
+        rating_avg: null,
+        rating_review_count: 0,
+        school_yes: 0, school_no: 0, school_maybe: 0,
+        teacher_yes: 0, teacher_no: 0, teacher_maybe: 0,
+        ...stats,
+      });
+    }
+
     // =========================
     // 3. SAFE STATS
     // =========================
@@ -50,8 +85,8 @@ export async function GET(
     // feedback-only). Legacy version-1 reports are shown on the admin Reports
     // listing page alone, so the stored school counters (which include them) are
     // not used for these numbers.
-    const v2Published = () =>
-      supabase
+    const v2Published = () => {
+      const query = supabase
         .from("reports")
         .select("id", { count: "exact" })
         .eq("school_id", id)
@@ -59,6 +94,8 @@ export async function GET(
         .eq("feedback_only", false)
         .not("published_at", "is", null)
         .eq("rating_version", 2);
+      return view.year ? query.eq("school_year_id", view.year.id) : query;
+    };
 
     const [total, positive, neutral, negative] = await Promise.all([
       v2Published().limit(0),
@@ -89,6 +126,9 @@ export async function GET(
     // =========================
     return NextResponse.json({
       success: true,
+
+      // Empty until school years are set up: there is nothing to choose.
+      ...yearFields(view),
 
       school: {
         ...publicSchool,

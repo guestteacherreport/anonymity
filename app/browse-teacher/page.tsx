@@ -90,8 +90,8 @@ type SentimentType = "Positive" | "Neutral" | "Negative";
 interface Teacher {
   id: Number;
   name: string;
-  school_id: number;
-  schools: ObjectType;
+  school_id: number | null;
+  schools: ObjectType | null;
   ai_summary: string;
   city: string;
   state: string;
@@ -182,12 +182,19 @@ function TeacherCard({ teacher, listState, onNavigate }: { teacher: Teacher; lis
           <div className="flex flex-row sm:items-start gap-2 sm:gap-3">
             <div className="flex flex-col gap-2 sm:gap-3 flex-1 min-w-0">
               <h3 className="text-[#121212] font-[Inter] text-sm sm:text-base font-bold leading-5">{teacher.name}</h3>
-              <Link href={`/school/${teacher.school_id}`} onClick={onNavigate} className="flex items-center gap-1.5 opacity-80">
-                <SchoolIcon />
-                <span className="font-[Outfit] text-xs text-[#414141]">
-                  {teacher?.schools.school_name}
+              {teacher.schools ? (
+                <Link href={`/school/${teacher.school_id}`} onClick={onNavigate} className="flex items-center gap-1.5 opacity-80">
+                  <SchoolIcon />
+                  <span className="font-[Outfit] text-xs text-[#414141]">
+                    {teacher.schools.school_name}
+                  </span>
+                </Link>
+              ) : (
+                <span className="flex items-center gap-1.5 opacity-80 font-[Outfit] text-xs text-[#414141]">
+                  <SchoolIcon />
+                  No school assigned
                 </span>
-              </Link>
+              )}
               {/* {teacher.subject && <span className="inline-flex self-start px-2 py-1 rounded bg-[#DFEEFF] text-[#0171F9] font-[Inter] text-xs font-semibold leading-[15px]">
                 {teacher.subject}
               </span>} */}
@@ -244,7 +251,7 @@ function TeacherCard({ teacher, listState, onNavigate }: { teacher: Teacher; lis
             View Details
           </Link>
           <Link
-            href={`/submit-report?schoolId=${teacher.school_id}&teacherId=${teacher.id}`}
+            href={teacher.school_id ? `/submit-report?schoolId=${teacher.school_id}&teacherId=${teacher.id}` : "/submit-report"}
             className="flex flex-1 items-center justify-center gap-2 py-2 sm:py-2.5 px-4 sm:px-6 rounded-md border border-[#0171F9] text-[#0171F9] font-[Inter] text-xs sm:text-sm font-medium leading-6 hover:bg-[#EFF6FF] transition-colors cursor-pointer"
           >
             Submit a Report
@@ -270,7 +277,10 @@ function BrowseTeacherContent() {
   const { state, items: fetchedTeachers, initialLoading, refreshing } = list;
   const currentPage = state.page;
 
-  const hasFilters = !!(state.q || state.location || state.ratings.length);
+  // Admins and guest teachers choose a year; visitors see the current one.
+  const yearLabel = list.currentYearLabel;
+  const canChooseYear = !!yearLabel && list.yearChoices.length > 0;
+  const hasFilters = !!(state.q || state.location || state.ratings.length || (canChooseYear && state.year));
   // Skeleton on the first load and whenever there is nothing to dim yet.
   const loading = initialLoading || (refreshing && fetchedTeachers.length === 0);
   const pageLoading = refreshing && !initialLoading;
@@ -340,6 +350,39 @@ function BrowseTeacherContent() {
                       Clear all
                     </button>}
                 </div>
+
+                {yearLabel && (
+                  <div className="flex flex-col gap-3 mb-5 sm:mb-7">
+                    <span className="font-[Outfit] text-sm sm:text-base font-medium leading-6 text-[#121212]">
+                      School Year
+                    </span>
+                    {canChooseYear ? (
+                      <div className="relative">
+                        <select
+                          aria-label="School Year"
+                          value={state.year || yearLabel}
+                          disabled={refreshing}
+                          onChange={(e) =>
+                            list.update({ year: e.target.value === yearLabel ? "" : e.target.value, page: 1 })
+                          }
+                          className="w-full appearance-none rounded-lg bg-[#F3F4F5] pl-3 pr-9 py-3 font-[Inter] text-xs text-[#121212] outline-none cursor-pointer disabled:cursor-wait disabled:opacity-60"
+                        >
+                          {list.yearChoices.map((y) => (
+                            <option key={y.label} value={y.label}>
+                              {y.label}
+                              {y.is_current ? " (current)" : ""}
+                            </option>
+                          ))}
+                        </select>
+                        <svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="#121212" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2">
+                          <path d="M2 4l4 4 4-4" />
+                        </svg>
+                      </div>
+                    ) : (
+                      <p className="font-[Inter] text-xs text-[#6B7280]">{yearLabel} (current year)</p>
+                    )}
+                  </div>
+                )}
 
                 <div className="flex flex-col gap-3 mb-5 sm:mb-7">
                   <span className="font-[Outfit] text-sm sm:text-base font-medium leading-6 text-[#121212]">

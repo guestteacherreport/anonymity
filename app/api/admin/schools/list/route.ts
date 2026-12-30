@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { authOptions } from "@/lib/auth";
 
 import { supabase } from "@/lib/supabase";
+import { describeBlockedDelete } from "@/lib/schoolDeleteBlockers";
 import { parseLimitParam } from "@/lib/pagination";
 
 export async function GET(req: Request) {
@@ -68,6 +69,11 @@ export async function POST(req: Request) {
       .from("schools")
       .delete()
       .in("id", schoolIds);
+
+    // 23503: something still points at one of them.
+    if (error?.code === "23503") {
+      return NextResponse.json(await describeBlockedDelete(supabase, schoolIds), { status: 409 });
+    }
 
     if (error) {
       return NextResponse.json(
