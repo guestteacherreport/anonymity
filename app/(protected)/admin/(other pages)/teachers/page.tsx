@@ -252,6 +252,21 @@ function TeacherFormPanel({
   const [locLoaded, setLocLoaded] = useState(mode === "add");
   const [locError, setLocError] = useState(false);
 
+  // Slides in like the Users panel. The parent removes the panel, so closing
+  // and saving wait for the slide-out before telling it.
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    // Two frames, so the off-screen position is painted before it moves.
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => setShown(true));
+    });
+    return () => cancelAnimationFrame(frame);
+  }, []);
+  const slideOut = (then: () => void) => {
+    setShown(false);
+    setTimeout(then, 300);
+  };
+
   useEffect(() => {
     if (mode !== "edit" || !teacher) return;
     const controller = new AbortController();
@@ -310,22 +325,26 @@ function TeacherFormPanel({
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.success) throw new Error(data.message || "Something went wrong. Please try again.");
-      onSaved({ name: data.teacher?.name || name.trim(), status: status === "1" ? 1 : 0, school });
+      // Still "saving" while it slides out, so it cannot be sent twice.
+      const saved = { name: data.teacher?.name || name.trim(), status: status === "1" ? (1 as const) : (0 as const), school };
+      slideOut(() => onSaved(saved));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong. Please try again.");
-    } finally {
       setSaving(false);
     }
   };
 
   return (
     <>
-      <div onClick={saving ? undefined : onClose} className="fixed inset-0 bg-black/40 z-40" />
+      <div
+        onClick={saving ? undefined : () => slideOut(onClose)}
+        className={`fixed inset-0 bg-black/40 z-40 transition-opacity duration-300 ${shown ? "opacity-100" : "opacity-0"}`}
+      />
       <div
         role="dialog"
         aria-modal="true"
         aria-label={mode === "add" ? "Add teacher" : "Edit teacher"}
-        className="fixed top-0 right-0 h-full w-full max-w-[524px] bg-white z-50 shadow-2xl flex flex-col overflow-y-auto"
+        className={`fixed top-0 right-0 h-full w-full max-w-[524px] bg-white z-50 shadow-2xl flex flex-col overflow-y-auto transform transition-transform duration-300 ease-in-out ${shown ? "translate-x-0" : "translate-x-full"}`}
       >
         <div className="flex items-center justify-between px-4 sm:px-6 pt-6 pb-6">
           <h2 className="font-inter font-semibold text-xl sm:text-[25px] text-[#212121] leading-6">
@@ -333,7 +352,7 @@ function TeacherFormPanel({
           </h2>
           <button
             type="button"
-            onClick={onClose}
+            onClick={() => slideOut(onClose)}
             disabled={saving}
             aria-label="Close panel"
             className="text-2xl leading-none text-[#212121] hover:opacity-70 cursor-pointer disabled:opacity-40"
